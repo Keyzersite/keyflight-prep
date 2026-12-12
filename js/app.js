@@ -112,11 +112,11 @@ $('#lnk-disc').onclick = e => { e.preventDefault(); showDisclaimer(false); };
 // =====================================================================
 // CARTE
 // =====================================================================
-let map, baseLayer, routeLine, routeLayer, adLayer, drawMode = true;
+let map, baseLayer, underLayer, routeLine, routeLayer, adLayer, drawMode = true;
 
 function initMap() {
   map = L.map('map', { zoomControl: true, attributionControl: true, tap: true }).setView([49.0, 2.3], 9);
-  setLayer(store.get('kf.layer', 'plan'));
+  setLayer(store.get('kf.layer', 'sia'));
   adLayer = L.layerGroup().addTo(map);
   routeLayer = L.layerGroup().addTo(map);
   map.on('click', e => {
@@ -125,11 +125,26 @@ function initMap() {
   });
   map.on('moveend', drawAerodromes);
 }
+function tileLayer(l, extra) {
+  return L.tileLayer(l.url, Object.assign({ attribution: l.attr, maxZoom: l.maxZoom || 18, maxNativeZoom: l.maxNativeZoom, minNativeZoom: l.minNativeZoom, subdomains: 'abc' }, extra || {}));
+}
 function setLayer(k) {
-  const l = MAP_LAYERS[k] || MAP_LAYERS.plan;
+  if (!MAP_LAYERS[k]) k = 'plan';
+  const l = MAP_LAYERS[k];
   if (baseLayer) map.removeLayer(baseLayer);
-  baseLayer = L.tileLayer(l.url, { attribution: l.attr, maxZoom: l.maxZoom, subdomains: 'abc' }).addTo(map);
+  if (underLayer) { map.removeLayer(underLayer); underLayer = null; }
+  // un fond libre sous la carte SIA, visible hors de sa zone de couverture
+  if (l.under) underLayer = tileLayer(MAP_LAYERS[l.under], { attribution: '' }).addTo(map);
+  baseLayer = tileLayer(l).addTo(map);
   $('#map-layer').value = k; store.set('kf.layer', k);
+  map.getContainer().classList.toggle('on-sia', k === 'sia');
+  if (l.meta && !l._meta) {
+    fetch(l.meta).then(r => r.ok ? r.json() : null).then(m => {
+      if (!m) return; l._meta = m;
+      l.attr = 'Carte SIA 1/250 000 ' + (m.title || '').replace(/^PARIS\s*/, '') + (m.in_force ? ', en vigueur ' + m.in_force : '') + ' — Licence Ouverte SIA';
+      if (baseLayer && $('#map-layer').value === k) { map.attributionControl.removeAttribution(baseLayer.options.attribution); baseLayer.options.attribution = l.attr; map.attributionControl.addAttribution(l.attr); }
+    }).catch(() => {});
+  }
 }
 $('#map-layer').onchange = e => setLayer(e.target.value);
 
