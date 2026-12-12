@@ -23,12 +23,23 @@ Le site est déployé comme **Worker avec fichiers statiques** (`wrangler.jsonc`
 
 Au déploiement, Wrangler lance `node scripts/build-data.mjs` (base des terrains depuis OurAirports), publie les fichiers du site et le Worker `src/worker.js`, qui répond aussi au relais météo `/api/wx`. Les fichiers listés dans `.assetsignore` ne sont pas publiés.
 
+## Carte SIA 1/250 000
+
+La carte aéronautique du SIA est affichée en fond de carte, calée au mètre près.
+
+1. Déposer le PDF du SIA dans `cartes-sia/` (GitHub → *Add file* → *Upload files*).
+2. Le robot `.github/workflows/cartes-sia.yml` lance `scripts/sia_tiles.py` : calage automatique sur le carroyage Lambert 93 du PDF (méridiens et parallèles vectoriels), découpage en tuiles WebP zoom 7 à 12 dans `tiles/sia-rp/`.
+3. Cloudflare redéploie le site avec la nouvelle édition.
+
+Le script refuse une carte si le calage n'est pas cohérent (résidus, longitudes, échelle), pour ne jamais afficher une carte décalée.
+
 ## Sources des données
 
 - Terrains, pistes, fréquences : [OurAirports](https://ourairports.com/data/) (domaine public, communautaire : à vérifier sur la VAC).
 - METAR / TAF : NOAA Aviation Weather Center.
 - Fonds de carte : IGN Géoplateforme (Etalab 2.0), OpenTopoMap, OpenStreetMap.
 - Cartes VAC : liens vers l'Atlas VAC du SIA, cycle AIRAC en vigueur.
+- Carte aéronautique 1/250 000 : SIA, Licence Ouverte (produits numériques en libre disposition).
 
 ## Feuille de route
 
