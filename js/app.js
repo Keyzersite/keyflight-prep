@@ -226,7 +226,8 @@ function drawRoute(fit) {
   res.legs.forEach((lg, i) => {
     const a = pts[i], b = pts[i + 1];
     const mid = [(a.lat + b.lat) / 2, (a.lon + b.lon) / 2];
-    L.marker(mid, { icon: L.divIcon({ className: 'leg-lbl', html: `<span>${deg3(lg.cm)} · ${r0(lg.dist)} NM · ${r0(lg.t)}'</span>`, iconSize: null }), interactive: false }).addTo(routeLayer);
+    L.marker(mid, { icon: L.divIcon({ className: 'leg-lbl', html: `<span title="Fiche de la branche">${deg3(lg.cm)} · ${r0(lg.dist)} NM · ${r0(lg.t)}'</span>`, iconSize: null }), interactive: true, zIndexOffset: 200 })
+      .on('click', ev => { L.DomEvent.stopPropagation(ev); if (window.KFX) KFX.legSheet(i); }).addTo(routeLayer);
     const h = L.marker(mid, { icon: L.divIcon({ className: 'mid-ico', iconSize: [18, 18], iconAnchor: [9, 9] }), draggable: true, zIndexOffset: -100 }).addTo(routeLayer);
     h.on('dragend', ev => { const q = ev.target.getLatLng(); addPoint({ lat: q.lat, lon: q.lng, name: 'PT ' + (S.pts.filter(p => !p.icao).length + 1) }, i + 1); });
   });
@@ -234,7 +235,7 @@ function drawRoute(fit) {
     const cls = i === 0 ? 'dep' : i === pts.length - 1 ? 'arr' : (p.icao ? 'ad' : '');
     const m = L.marker([p.lat, p.lon], { icon: routeIcon(i === 0 ? 'D' : i === pts.length - 1 && pts.length > 1 ? 'A' : i, cls), draggable: true, zIndexOffset: 500 }).addTo(routeLayer);
     m.bindTooltip(esc(p.icao || p.name), { direction: 'top', offset: [0, -12] });
-    m.on('click', ev => L.DomEvent.stopPropagation(ev));
+    m.on('click', ev => { L.DomEvent.stopPropagation(ev); if (window.KFX) KFX.pointMenu(i); });
     m.on('dragend', ev => {
       const q = ev.target.getLatLng();
       Object.assign(p, { lat: q.lat, lon: q.lng });
@@ -854,6 +855,7 @@ function updateAvion() {
   $('#ac-verdict').innerHTML = st.issues.length ? verdictHtml('nogo', st.issues[0], st.issues.slice(1).join(' · ')) :
     verdictHtml('go', 'Masse, centrage et carburant OK', 'Selon les données saisies. Vérifie avec le manuel de vol.');
   if (window.KFP) KFP.schema();
+  if (window.KFX) KFX.mc();
   updateStatus();
 }
 
@@ -870,6 +872,12 @@ function drawChart(st) {
     const step = (x1 - x0) > 0.3 ? 0.06 : 0.04;
     for (let v = Math.ceil(x0 / step) * step; v <= x1; v += step) g += `<line y1="${pt}" y2="${H - pb}" x1="${X(v)}" x2="${X(v)}" class="grid"/><text x="${X(v)}" y="${H - pb + 16}" class="ax" text-anchor="middle">${v.toFixed(2)}</text>`;
     const poly = env.map(p => X(p[0]) + ',' + Y(p[1])).join(' ');
+    // zones avant / optimale / arrière (tiers de la plage de centrage à chaque masse)
+    const mLo = Math.min(...env.map(p => p[1])), mHi = Math.max(...env.map(p => p[1]));
+    const band = (f0, f1c) => { const up = [], dn = []; for (let k = 0; k <= 24; k++) { const m = mLo + (mHi - mLo) * k / 24, lm = KF.limitsAt(env, m); if (!lm) continue; up.push(X(lm.fwd + (lm.aft - lm.fwd) * f0) + ',' + Y(m)); dn.unshift(X(lm.fwd + (lm.aft - lm.fwd) * f1c) + ',' + Y(m)); } return up.concat(dn).join(' '); };
+    g += `<polygon points="${band(0, 1 / 3)}" class="zb zb-av"/><polygon points="${band(1 / 3, 2 / 3)}" class="zb zb-op"/><polygon points="${band(2 / 3, 1)}" class="zb zb-ar"/>`;
+    const lmB = KF.limitsAt(env, mLo + 1);
+    if (lmB) [['AVANT', 1 / 6, 'zb-tav'], ['OPTIMAL', .5, 'zb-top'], ['ARRIÈRE', 5 / 6, 'zb-tar']].forEach(([t, f, c]) => { g += `<text x="${X(lmB.fwd + (lmB.aft - lmB.fwd) * f)}" y="${Y(mLo) - 6}" class="zb-t ${c}" text-anchor="middle">${t}</text>`; });
     const mtow = `<line x1="${pl}" x2="${W - pr}" y1="${Y(a.mtow)}" y2="${Y(a.mtow)}" class="mtow"/>`;
     const pt3 = (p, cls, lbl, dy) => { const right = X(p.cg) < W - 110; return `<circle cx="${X(p.cg)}" cy="${Y(p.mass)}" r="6" class="pt ${cls}"/><text x="${X(p.cg) + (right ? 10 : -10)}" y="${Y(p.mass) + dy}" class="lbl" text-anchor="${right ? 'start' : 'end'}">${lbl}</text>`; };
     box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Enveloppe de centrage">
@@ -940,9 +948,15 @@ function renderDossier() {
   let h = `<header class="d-head"><div><h1>${esc(S.name || autoName() || 'Navigation')}</h1>
     <p>${depD ? depD.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' · départ ' + hhmmZ(depD) + ' (' + depD.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + ' loc.)' : ''}</p></div>
     <div class="d-meta"><b>${esc(st.a.id)}</b> ${esc(st.a.type)}<br>TAS ${r0(p.tas)} kt · vent ${S.p.wmode === 'forecast' ? 'prévu par branche (modèle)' : S.p.wspd ? deg3(p.wdir) + '/' + r0(p.wspd) + ' kt' : 'calme'} · Dm ${p.dm}°E<br>AIRAC ${airacLabel().replace(/_/g, ' ')}</div></header>`;
+  // heures de nuit aéronautique au départ et à l'arrivée
+  const adDep = pts[0] && pts[0].icao && AD.byId[pts[0].icao], adArr = pts.length > 1 && pts[pts.length - 1].icao && AD.byId[pts[pts.length - 1].icao];
+  if (depD && (adDep || adArr)) {
+    const sd = adDep && KF.sun(adDep.la, adDep.lo, depD), sa = adArr && KF.sun(adArr.la, adArr.lo, depD);
+    h += `<div class="d-night">${sd && sd.nightEnd ? `<span>☀ <b>${hhmmZ(sd.nightEnd)}</b> fin de nuit ${esc(adDep.i)}</span>` : ''}${sa && sa.nightStart ? `<span>☾ <b>${hhmmZ(sa.nightStart)}</b> début de nuit ${esc(adArr.i)}</span>` : ''}</div>`;
+  }
   if (pts.length < 2) h += '<p class="empty-card">Trace au moins deux points dans l’onglet Carte pour générer le log.</p>';
   else {
-    h += `<h2>Log de navigation</h2><div class="scroll"><table class="tbl log-tbl"><thead><tr>
+    h += `<div data-sec="log"><h2>Log de navigation</h2><div class="scroll"><table class="tbl log-tbl"><thead><tr>
       <th>Branche</th><th>Alt</th><th>Vent</th><th>Rv</th><th>Rm</th><th>Cm</th><th>Dist</th><th>Vs</th><th>Tps</th><th>HE</th><th>HR</th><th>Carbu</th></tr></thead><tbody>`;
     res.legs.forEach((lg, i) => {
       h += `<tr><td class="br"><b>${esc(lg.from.icao || lg.from.name)}</b> → <b>${esc(lg.to.icao || lg.to.name)}</b></td>
@@ -950,13 +964,13 @@ function renderDossier() {
         <td>${f1(lg.dist)}</td><td>${r0(lg.gs)}</td><td>${r0(lg.t)}'</td><td>${hhmmZ(lg.eta)}</td><td class="blank"></td><td>${f1(st.fuelL - st.fp.taxiL - lg.cumF)}</td></tr>`;
     });
     h += `</tbody><tfoot><tr><td>Total</td><td></td><td></td><td></td><td></td><td></td><td>${f1(res.totD)}</td><td></td><td>${mins(res.totT)}</td><td></td><td></td><td></td></tr></tfoot></table></div>
-      <p class="muted small">Carbu = litres restants estimés en fin de branche. HR = heure réelle, à remplir en vol.</p>`;
+      <p class="muted small">Carbu = litres restants estimés en fin de branche. HR = heure réelle, à remplir en vol.</p></div>`;
     // fréquences terrains
     const ads = [...new Set(pts.filter(x => x.icao).map(x => x.icao))].map(i => AD.byId[i]).filter(Boolean);
-    if (ads.length) h += '<h2>Terrains</h2><div class="d-ads">' + ads.map(a => `<div><b>${esc(a.i)}</b> ${esc(a.n)} · ${a.e} ft<br><small>${freqText(a) || 'Fréquences : voir VAC'}</small><br><small>${rwyText(a)}</small><br><a class="noprint" href="${vacUrl(a.i)}" target="_blank" rel="noopener">Carte VAC SIA</a></div>`).join('') + '</div>';
+    if (ads.length) h += '<div data-sec="ads"><h2>Terrains</h2><div class="d-ads">' + ads.map(a => `<div><b>${esc(a.i)}</b> ${esc(a.n)} · ${a.e} ft<br><small>${freqText(a) || 'Fréquences : voir VAC'}</small><br><small>${rwyText(a)}</small><br><a class="noprint" href="${vacUrl(a.i)}" target="_blank" rel="noopener">Carte VAC SIA</a></div>`).join('') + '</div></div>';
   }
   // carburant + M&C
-  h += `<div class="d-two"><div><h2>Carburant</h2><table class="tbl">${st.fp.rows.map(r => `<tr><td>${esc(r.l)}</td><td>${mins(r.m)}</td><td>${f1(r.L)} L</td></tr>`).join('')}
+  h += `<div class="d-two" data-sec="mc"><div><h2>Carburant</h2><table class="tbl">${st.fp.rows.map(r => `<tr><td>${esc(r.l)}</td><td>${mins(r.m)}</td><td>${f1(r.L)} L</td></tr>`).join('')}
     <tr class="tot"><td>Nécessaire</td><td></td><td>${f1(st.fp.need)} L</td></tr><tr class="tot"><td>Embarqué</td><td></td><td>${f1(st.fuelL)} L</td></tr></table></div>
     <div><h2>Masse et centrage</h2><table class="tbl">
     ${st.a.stations.map(s => `<tr><td>${esc(s.label)}</td><td>${f1(num(S.load[s.id], 0))} kg</td></tr>`).join('')}
@@ -967,7 +981,7 @@ function renderDossier() {
   const ids = wxIds().filter(i => wxFor(i).metar || wxFor(i).rawTaf);
   if (ids.length || OM) {
     const as = assess();
-    h += '<h2>Météo</h2>' + (S.wxAt ? `<p class="muted small">METAR/TAF relevés à ${new Date(S.wxAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</p>` : '');
+    h += '<div data-sec="wx"><h2>Météo</h2>' + (S.wxAt ? `<p class="muted small">METAR/TAF relevés à ${new Date(S.wxAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</p>` : '');
     if (as.items.length) h += '<ul class="reasons">' + as.items.map(i => `<li class="r-${i.lvl}">${esc(i.txt)}</li>`).join('') + '</ul>';
     else if (as.lvl === 'good') h += '<p>Rien de bloquant relevé à l’heure de tes passages (TAF, METAR, modèle).</p>';
     const sunRows = routeAds().filter(a => a.idx >= 0 && AD.byId[a.icao]).map(a => { const ad = AD.byId[a.icao], s2 = KF.sun(ad.la, ad.lo, a.eta || new Date()); return `<tr><td><b>${esc(a.icao)}</b> ${esc(a.role)}</td><td>${a.eta ? KFM.hm(a.eta) : '—'}</td><td>${KFM.hm(s2.rise)} / ${KFM.hm(s2.set)}</td><td>${KFM.hm(s2.nightStart)}</td></tr>`; }).join('');
@@ -977,21 +991,45 @@ function renderDossier() {
     if (xs) h += '<h3 class="d-h3">Coupe de la route (modèle)</h3>' + xs;
     const cols = aloftCols();
     if (cols.length) h += '<h3 class="d-h3">Vents en altitude (modèle)</h3>' + KFM.aloftTable(cols);
-    h += `<figure class="d-doc"><img src="${frontsSrc()}" alt="Analyse en surface" onerror="this.parentNode.remove()"><figcaption>Analyse en surface, pressions et fronts : Deutscher Wetterdienst (données ouvertes), dernière carte disponible à l’impression.</figcaption></figure>`;
+    h += `<figure class="d-doc"><img src="${frontsSrc()}" alt="Analyse en surface" onerror="this.parentNode.remove()"><figcaption>Analyse en surface, pressions et fronts : Deutscher Wetterdienst (données ouvertes), dernière carte disponible à l’impression.</figcaption></figure></div>`;
   }
   const docs = store.get(WX_DOCS, []);
-  if (docs.length) h += '<h2 class="pb">Cartes météo jointes</h2>' + docs.map(d => `<figure class="d-doc"><img src="${d.data}" alt=""><figcaption>${esc(d.name)} · jointe le ${new Date(d.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</figcaption></figure>`).join('');
+  if (docs.length) h += '<div data-sec="docs"><h2 class="pb">Cartes météo jointes</h2>' + docs.map(d => `<figure class="d-doc"><img src="${d.data}" alt=""><figcaption>${esc(d.name)} · jointe le ${new Date(d.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</figcaption></figure>`).join('') + '</div>';
   // espaces aériens traversés et NOTAM retenus pour le vol
   try {
     const ana = window.KFZ && KFZ.data && KFZ.analyse();
-    if (ana && ana.legs.length) h += '<h2>Espaces aériens</h2><table class="tbl"><thead><tr><th>Branche</th><th>Max sans clairance</th><th>Zones traversées</th></tr></thead><tbody>' + ana.legs.map(l => `<tr><td class="br"><b>${esc(l.a.icao || l.a.name)}</b> → <b>${esc(l.b.icao || l.b.name)}</b></td><td>${l.sfc.length ? 'dès le sol' : l.maxAlt ? (Math.floor(l.maxAlt / 100) * 100 - 100) + ' ft' : '—'}</td><td>${l.zones.filter(x => x.crossed && x.z.t !== 'SIV' && x.z.t !== 'FIR').map(x => `<span class="${x.inAlt ? 'd-zalt' : ''}">${esc(KFZ.zname(x.z))} (${esc(KFZ.hTxt(x.z.lo))}–${esc(KFZ.hTxt(x.z.hi))})</span>`).join(', ') || '—'}</td></tr>`).join('') + '</tbody></table>';
+    if (ana && ana.legs.length) h += '<div data-sec="zones"><h2>Espaces aériens</h2><table class="tbl"><thead><tr><th>Branche</th><th>Max sans clairance</th><th>Zones traversées</th></tr></thead><tbody>' + ana.legs.map(l => `<tr><td class="br"><b>${esc(l.a.icao || l.a.name)}</b> → <b>${esc(l.b.icao || l.b.name)}</b></td><td>${l.sfc.length ? 'dès le sol' : l.maxAlt ? (Math.floor(l.maxAlt / 100) * 100 - 100) + ' ft' : '—'}</td><td class="wrap">${l.zones.filter(x => x.crossed && x.z.t !== 'SIV' && x.z.t !== 'FIR' && x.lo <= l.alt + 2000).map(x => `<span class="${x.inAlt ? 'd-zalt' : ''}">${esc(KFZ.zname(x.z))} (${esc(KFZ.hTxt(x.z.lo))}–${esc(KFZ.hTxt(x.z.hi))})</span>`).join(', ') || '—'}</td></tr>`).join('') + '</tbody></table></div>';
     const nts = window.KFN ? KFN.forDossier() : [];
-    if (nts.length) h += '<h2>NOTAM retenus pour le vol</h2><div class="d-notams">' + nts.map(n => `<div><b>${esc(n.a)} ${esc(n.id)}</b> — ${esc(n.title)}<br><small>${esc(n.from)} → ${esc(n.to)}</small><p>${esc(n.fr)}</p><pre>${esc(n.raw)}</pre></div>`).join('') + '</div>';
+    if (nts.length) h += '<div data-sec="notam"><h2>NOTAM retenus pour le vol</h2><div class="d-notams">' + nts.map(n => `<div><b>${esc(n.a)} ${esc(n.id)}</b> — ${esc(n.title)}<br><small>${esc(n.from)} → ${esc(n.to)}</small><p>${esc(n.fr)}</p><pre>${esc(n.raw)}</pre></div>`).join('') + '</div></div>';
+    const pf = window.KFP ? KFP.dossierHtml() : '';
+    if (pf) h += '<div data-sec="perf"><h2>Performances par aérodrome</h2>' + pf + '</div>';
   } catch (e) { /* modules absents */ }
-  if (S.notes) h += `<h2>Notes</h2><p class="d-notes">${esc(S.notes)}</p>`;
+  // cartes VAC du trajet et des dégagements
+  const vacIds = [...new Set(pts.filter(x => x.icao).map(x => x.icao).concat(S.vacExtra || []))];
+  if (vacIds.length) h += `<div data-sec="vac"><h2>Cartes VAC</h2><div class="d-vac">${vacIds.map(i => `<a href="${vacUrl(i)}" target="_blank" rel="noopener"><b>${esc(i)}</b><span>${esc(AD.byId[i] ? AD.byId[i].n : '')}</span>${(S.vacExtra || []).includes(i) ? '<em>dégagement</em>' : ''}</a>`).join('')}</div>
+    <div class="row-actions noprint"><input id="vac-add" class="txt" placeholder="Ajouter une VAC (dégagement) : code OACI" maxlength="4"><button class="btn" id="vac-open">Ouvrir toutes les VAC (${vacIds.length})</button></div>
+    <p class="muted small">Les VAC officielles du SIA s’ouvrent en PDF (AIRAC ${esc(airacLabel().replace(/_/g, ' '))}) : imprime-les depuis le lecteur PDF.</p></div>`;
+  if (S.notes) h += `<div data-sec="notes"><h2>Notes</h2><p class="d-notes">${esc(S.notes)}</p></div>`;
   h += `<p class="d-disc">Document généré par KeyFlight Prep, outil fait maison non officiel et non certifié. Ne remplace pas la préparation réglementaire. Le commandant de bord reste seul responsable.</p>`;
   $('#dossier').innerHTML = h;
+  // choix des sections du dossier
+  S.dsec ||= {};
+  const SECS = [['log', 'Log de navigation'], ['ads', 'Terrains et fréquences'], ['mc', 'Masse, centrage et carburant'], ['wx', 'Météo (METAR, TAF, coupe, vents)'], ['docs', 'Cartes météo jointes'], ['zones', 'Espaces aériens'], ['notam', 'NOTAM'], ['perf', 'Performances'], ['vac', 'Cartes VAC'], ['notes', 'Notes du pilote']];
+  const present = new Set([...document.querySelectorAll('#dossier [data-sec]')].map(x => x.dataset.sec));
+  $('#dsec').innerHTML = `<h3>Sections du dossier</h3><div class="dsec-list">${SECS.filter(([k]) => present.has(k)).map(([k, l]) => `<label class="${S.dsec[k] === false ? '' : 'on'}"><input type="checkbox" data-dsec="${k}" ${S.dsec[k] === false ? '' : 'checked'}>${l}</label>`).join('')}</div>`;
+  document.querySelectorAll('#dossier [data-sec]').forEach(x => { x.hidden = S.dsec[x.dataset.sec] === false; });
 }
+$('#dsec').addEventListener('change', e => { const k = e.target.dataset.dsec; if (!k) return; S.dsec[k] = e.target.checked; save(); renderDossier(); });
+$('#dossier').addEventListener('keydown', e => {
+  if (e.target.id !== 'vac-add' || e.key !== 'Enter') return;
+  const v = e.target.value.trim().toUpperCase(); if (!/^[A-Z]{4}$/.test(v)) return toast('Code OACI à 4 lettres');
+  S.vacExtra = [...new Set([...(S.vacExtra || []), v])]; save(); renderDossier();
+});
+$('#dossier').addEventListener('click', e => {
+  if (e.target.id !== 'vac-open') return;
+  const ids = [...new Set(S.pts.filter(x => x.icao).map(x => x.icao).concat(S.vacExtra || []))];
+  ids.forEach(i => window.open(vacUrl(i), '_blank', 'noopener'));
+});
 function autoName() {
   const f = S.pts[0], l = S.pts[S.pts.length - 1];
   return S.pts.length > 1 ? (f.icao || f.name) + ' → ' + (l.icao || l.name) : '';
@@ -1007,7 +1045,7 @@ $('#btn-save').onclick = () => {
   if (!S.pts.length) return toast('Rien à enregistrer : la route est vide');
   S.name = $('#nav-name').value.trim() || autoName() || 'Navigation';
   const list = navs().filter(n => n.name !== S.name);
-  list.unshift({ name: S.name, at: Date.now(), data: { pts: S.pts, p: S.p, acId: S.acId, load: S.load, fuelL: S.fuelL, fuel: S.fuel, notes: S.notes, wxExtra: S.wxExtra, name: S.name } });
+  list.unshift({ name: S.name, at: Date.now(), data: { pts: S.pts, p: S.p, acId: S.acId, load: S.load, fuelL: S.fuelL, fuel: S.fuel, notes: S.notes, wxExtra: S.wxExtra, name: S.name, perf: S.perf, dsec: S.dsec, vacExtra: S.vacExtra, dir: S.dir } });
   store.set('kf.navs', list); save(); toast('Navigation enregistrée : ' + S.name);
 };
 $('#btn-navs').onclick = () => {
@@ -1093,7 +1131,7 @@ async function boot() {
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 // accès pour les modules complémentaires (performances, etc.)
-window.KFAPP = { get map() { return map; }, get S() { return S; }, AD, ac, params, mbState, routeAds, wxFor, get OM() { return OM; }, save, toast, updateStatus };
+window.KFAPP = { changed, drawRoute, renderLog, get map() { return map; }, get S() { return S; }, AD, ac, params, mbState, routeAds, wxFor, get OM() { return OM; }, save, toast, updateStatus };
 boot().then(() => { if (window.KFZ) KFZ.init(); if (window.KFN) KFN.draw(); });
 
 })();
