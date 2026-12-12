@@ -24,6 +24,12 @@ const DEFAULT_AIRCRAFT = [{
 
 // Fonds de carte (aucune clé nécessaire)
 const MAP_LAYERS = {
+  // Carte aéronautique SIA 1/250 000, découpée en tuiles par scripts/sia_tiles.py (Licence Ouverte du SIA)
+  sia: {
+    url: 'tiles/sia-rp/{z}/{x}/{y}.webp', meta: 'tiles/sia-rp/meta.json',
+    attr: 'Carte SIA 1/250 000 Région Parisienne — Licence Ouverte SIA', maxZoom: 14, maxNativeZoom: 12, minNativeZoom: 7,
+    under: 'plan'
+  },
   plan: {
     url: 'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/png',
     attr: '© IGN — Géoplateforme (Etalab 2.0)', maxZoom: 18

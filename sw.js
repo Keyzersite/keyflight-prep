@@ -1,5 +1,5 @@
 // Service worker : l'application s'ouvre même sans réseau (la météo, elle, demande une connexion)
-const CACHE = 'kf-v1';
+const CACHE = 'kf-v2';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/data.js', 'js/calc.js', 'js/app.js',
   'data/aerodromes.json', 'icons/icon.svg', 'manifest.webmanifest',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js',
@@ -12,7 +12,12 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.pathname.startsWith('/api/')) return;
-  if (u.origin !== location.origin && u.host !== 'cdnjs.cloudflare.com') return; // tuiles de carte : pas de cache
+  if (u.origin !== location.origin && u.host !== 'cdnjs.cloudflare.com') return; // tuiles externes : pas de cache
+  if (u.pathname.includes('/tiles/')) { // tuiles SIA : réseau d'abord (jamais d'édition périmée), copie hors ligne en secours
+    e.respondWith(caches.open('kf-tiles').then(c => fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; })
+      .catch(() => c.match(e.request).then(hit => hit || Response.error()))));
+    return;
+  }
   // réseau d'abord (toujours la dernière version), cache en secours hors ligne
   e.respondWith(fetch(e.request).then(r => {
     const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return r;
