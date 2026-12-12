@@ -65,7 +65,7 @@ const params = () => ({
 });
 
 // ---------- onglets ----------
-const TABS = ['carte', 'meteo', 'avion', 'dossier'];
+const TABS = ['carte', 'meteo', 'avion', 'perfs', 'notam', 'dossier'];
 function route() {
   const t = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'carte';
   TABS.forEach(id => { $('#view-' + id).hidden = id !== t; });
@@ -73,6 +73,8 @@ function route() {
   if (t === 'carte' && map) setTimeout(() => map.invalidateSize(), 50);
   if (t === 'avion') renderAvion();
   if (t === 'meteo') { renderMeteo(); if (!S.wx || Date.now() - (S.wxAt || 0) > 10 * 6e4) fetchWx(); }
+  if (t === 'perfs' && window.KFP) KFP.render();
+  if (t === 'notam' && window.KFN) KFN.render();
   if (t === 'dossier') renderDossier();
 }
 window.addEventListener('hashchange', route);
@@ -317,7 +319,9 @@ $('#btn-dm-auto').onclick = () => {
 };
 
 // ---------- log de navigation ----------
+let routeEvt;
 function renderLog() {
+  clearTimeout(routeEvt); routeEvt = setTimeout(() => document.dispatchEvent(new Event('kf:route')), 200);
   const pts = S.pts, res = KF.computeLog(pts, params());
   const el = $('#legs');
   if (!pts.length) { el.innerHTML = '<li class="empty">Aucun point. Ajoute un terrain de départ.</li>'; $('#log-sum').innerHTML = ''; updateAutoFields(res); return; }
@@ -849,6 +853,7 @@ function updateAvion() {
     <div class="bar-lbl"><span>${f1(fp.need)} L nécessaires</span><b>${ok ? '✓ Carburant OK · marge ' + f1(st.fuelL - fp.need) + ' L' : '✗ Manque ' + f1(fp.need - st.fuelL) + ' L'}</b><span>${f1(st.fuelL)} L embarqués</span></div>`;
   $('#ac-verdict').innerHTML = st.issues.length ? verdictHtml('nogo', st.issues[0], st.issues.slice(1).join(' · ')) :
     verdictHtml('go', 'Masse, centrage et carburant OK', 'Selon les données saisies. Vérifie avec le manuel de vol.');
+  if (window.KFP) KFP.schema();
   updateStatus();
 }
 
@@ -976,6 +981,13 @@ function renderDossier() {
   }
   const docs = store.get(WX_DOCS, []);
   if (docs.length) h += '<h2 class="pb">Cartes météo jointes</h2>' + docs.map(d => `<figure class="d-doc"><img src="${d.data}" alt=""><figcaption>${esc(d.name)} · jointe le ${new Date(d.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</figcaption></figure>`).join('');
+  // espaces aériens traversés et NOTAM retenus pour le vol
+  try {
+    const ana = window.KFZ && KFZ.data && KFZ.analyse();
+    if (ana && ana.legs.length) h += '<h2>Espaces aériens</h2><table class="tbl"><thead><tr><th>Branche</th><th>Max sans clairance</th><th>Zones traversées</th></tr></thead><tbody>' + ana.legs.map(l => `<tr><td class="br"><b>${esc(l.a.icao || l.a.name)}</b> → <b>${esc(l.b.icao || l.b.name)}</b></td><td>${l.sfc.length ? 'dès le sol' : l.maxAlt ? (Math.floor(l.maxAlt / 100) * 100 - 100) + ' ft' : '—'}</td><td>${l.zones.filter(x => x.crossed && x.z.t !== 'SIV' && x.z.t !== 'FIR').map(x => `<span class="${x.inAlt ? 'd-zalt' : ''}">${esc(KFZ.zname(x.z))} (${esc(KFZ.hTxt(x.z.lo))}–${esc(KFZ.hTxt(x.z.hi))})</span>`).join(', ') || '—'}</td></tr>`).join('') + '</tbody></table>';
+    const nts = window.KFN ? KFN.forDossier() : [];
+    if (nts.length) h += '<h2>NOTAM retenus pour le vol</h2><div class="d-notams">' + nts.map(n => `<div><b>${esc(n.a)} ${esc(n.id)}</b> — ${esc(n.title)}<br><small>${esc(n.from)} → ${esc(n.to)}</small><p>${esc(n.fr)}</p><pre>${esc(n.raw)}</pre></div>`).join('') + '</div>';
+  } catch (e) { /* modules absents */ }
   if (S.notes) h += `<h2>Notes</h2><p class="d-notes">${esc(S.notes)}</p>`;
   h += `<p class="d-disc">Document généré par KeyFlight Prep, outil fait maison non officiel et non certifié. Ne remplace pas la préparation réglementaire. Le commandant de bord reste seul responsable.</p>`;
   $('#dossier').innerHTML = h;
@@ -1054,6 +1066,8 @@ function updateStatus() {
   set('#st-carte', S.pts.length > 1 ? 'ok' : '');
   set('#st-meteo', { good: 'ok', marginal: 'warn', poor: 'ko' }[S.wxCat] || '');
   try { const st = mbState(); set('#st-avion', st.issues.length ? 'ko' : 'ok'); } catch (e) { set('#st-avion', ''); }
+  try { set('#st-perfs', window.KFP ? KFP.status() : ''); } catch (e) { set('#st-perfs', ''); }
+  try { set('#st-notam', window.KFN ? KFN.status() : ''); } catch (e) { set('#st-notam', ''); }
 }
 
 function loadUI() {
@@ -1078,6 +1092,8 @@ async function boot() {
   if (!store.get('kf.disc', 0)) showDisclaimer(true);
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-boot();
+// accès pour les modules complémentaires (performances, etc.)
+window.KFAPP = { get map() { return map; }, get S() { return S; }, AD, ac, params, mbState, routeAds, wxFor, get OM() { return OM; }, save, toast, updateStatus };
+boot().then(() => { if (window.KFZ) KFZ.init(); if (window.KFN) KFN.draw(); });
 
 })();
