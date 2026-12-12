@@ -1,0 +1,13 @@
+{
+  // Configuration Cloudflare Workers pour KeyFlight Prep
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "keyflight-prep",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-01",
+  // Génère data/aerodromes.json avant chaque déploiement
+  "build": { "command": "node scripts/build-data.mjs" },
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS"
+  }
+}

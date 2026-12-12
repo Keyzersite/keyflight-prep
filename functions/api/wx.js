@@ -9,7 +9,7 @@ export async function onRequestGet({ request }) {
   const base = 'https://aviationweather.gov/api/data/';
   const get = async (kind, extra) => {
     const r = await fetch(`${base}${kind}?ids=${ids}&format=json${extra || ''}`, {
-      headers: { 'User-Agent': 'KeyFlightPrep/1.0 (outil personnel de préparation de vol)' },
+      headers: { 'User-Agent': 'KeyFlightPrep/1.0 (personal flight planning tool)' },
       cf: { cacheTtl: 300, cacheEverything: true }
     });
     if (r.status === 204) return [];

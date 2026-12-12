@@ -1,0 +1,9 @@
+# Fichiers du dépôt qui ne doivent pas être publiés sur le site
+.git
+node_modules
+src
+functions
+scripts
+wrangler.jsonc
+.assetsignore
+README.md

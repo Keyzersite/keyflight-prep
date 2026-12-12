@@ -13,14 +13,15 @@ Outil de préparation de vol VFR (PPL) : navigation, météo, masse et centrage,
 - **Dossier** : log imprimable (HE / HR), terrains et fréquences, carburant, masse et centrage, météo, notes. Impression PDF, export GPX, import GPX ou nav.
 - Navigations enregistrées sur l'appareil, thème clair / sombre, installable sur tablette (PWA).
 
-## Mise en ligne (Cloudflare Pages)
+## Mise en ligne (Cloudflare Workers)
 
-1. Cloudflare → **Workers & Pages** → **Create** → onglet **Pages** → **Connect to Git** → choisir `keyflight-prep`.
-2. Framework preset : **None**. Build command : `node scripts/build-data.mjs`. Build output directory : `/`.
-3. **Save and Deploy**. Le site est en ligne sur `keyflight-prep.pages.dev`, et chaque modification du dépôt le met à jour.
+Le site est déployé comme **Worker avec fichiers statiques** (`wrangler.jsonc`) :
 
-Le dossier `functions/` est détecté automatiquement : `functions/api/wx.js` devient le relais météo `/api/wx`.
-À chaque déploiement, `scripts/build-data.mjs` régénère la base des terrains depuis OurAirports (`data/aerodromes.json`).
+1. Cloudflare → **Compute** → **Workers & Pages** → **Create** → **Import a repository** → `keyflight-prep`.
+2. Laisser la commande de déploiement par défaut : `npx wrangler deploy`.
+3. À chaque modification du dépôt, Cloudflare redéploie tout seul.
+
+Au déploiement, Wrangler lance `node scripts/build-data.mjs` (base des terrains depuis OurAirports), publie les fichiers du site et le Worker `src/worker.js`, qui répond aussi au relais météo `/api/wx`. Les fichiers listés dans `.assetsignore` ne sont pas publiés.
 
 ## Sources des données
 
