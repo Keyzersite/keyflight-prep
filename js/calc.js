@@ -43,13 +43,14 @@ KF.computeLog = function (pts, p) {
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1], b = pts[i];
     const { rv, dist } = KF.leg(a, b);
-    const w = KF.wind(rv, p.tas, p.wdir, p.wspd);
+    const lw = p.legWinds && p.legWinds[i - 1];
+    const w = lw ? KF.wind(rv, p.tas, lw.dir, lw.spd) : KF.wind(rv, p.tas, p.wdir, p.wspd);
     const rm = norm360(rv - p.dm);
     const cm = norm360(w.cv - p.dm);
     const t = w.gs > 0 ? dist / w.gs * 60 : NaN;
     const f = t * p.conso / 60;
     cumT += t; cumD += dist; cumF += f;
-    legs.push({ from: a, to: b, rv, rm, x: w.x, cv: w.cv, cm, gs: w.gs, dist, t, f, cumT, cumD, cumF,
+    legs.push({ from: a, to: b, rv, rm, x: w.x, cv: w.cv, cm, gs: w.gs, dist, t, f, cumT, cumD, cumF, wind: lw || null,
       eta: p.dep ? new Date(p.dep.getTime() + cumT * 6e4) : null });
   }
   return { legs, totT: cumT, totD: cumD, totF: cumF };
@@ -156,4 +157,182 @@ KF.wxText = function (w) {
   if (m[1] === '-') t += ' (faible)'; else if (m[1] === '+') t += ' (fort)'; else if (m[1] === 'VC') t += ' au voisinage';
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
+
+// ---------- catégories de vol (VFR / MVFR / IFR / LIFR, seuils OACI usuels) ----------
+// plafond en ft sol, visibilité en m
+KF.flightCat = function (vis, ceiling) {
+  if (vis === null || vis === undefined) return 'UNK';
+  const c = ceiling === null || ceiling === undefined ? 99999 : ceiling;
+  if (vis < 1600 || c < 500) return 'LIFR';
+  if (vis < 5000 || c < 1000) return 'IFR';
+  if (vis <= 8000 || c <= 3000) return 'MVFR';
+  return 'VFR';
+};
+KF.CAT_ORDER = { VFR: 0, MVFR: 1, IFR: 2, LIFR: 3, UNK: -1 };
+KF.worstCat = (a, b) => (KF.CAT_ORDER[a] ?? -1) >= (KF.CAT_ORDER[b] ?? -1) ? a : b;
+// verdict prudent pour un pilote VFR : good / marginal / poor
+KF.verdictOf = function (cat, cb, ts) {
+  if (cat === 'UNK') return 'unknown';
+  if (cat === 'IFR' || cat === 'LIFR') return 'poor';
+  if (cat === 'MVFR' || cb || ts) return 'marginal';
+  return 'good';
+};
+KF.category = m => KF.verdictOf(KF.flightCat(m.vis, m.ceiling), m.cb, m.wx.some(w => /TS/.test(w)));
+
+// ---------- altitudes pression et densité (ft) ----------
+KF.densityAlt = function (elevFt, qnh, tempC) {
+  if (!Number.isFinite(qnh) || !Number.isFinite(tempC)) return null;
+  const pa = elevFt + (1013.25 - qnh) * 27.3;
+  const isa = 15 - 1.98 * pa / 1000;
+  return { pa, da: pa + 118.8 * (tempC - isa), isaDev: tempC - isa };
+};
+
+// ---------- lever / coucher du soleil (algorithme NOAA, précision ~1 min) ----------
+KF.sun = function (lat, lon, date) {
+  const d0 = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  const calc = rising => {
+    const N = Math.floor((d0 - Date.UTC(date.getUTCFullYear(), 0, 0)) / 864e5);
+    const lngH = lon / 15, t = N + ((rising ? 6 : 18) - lngH) / 24;
+    const M = 0.9856 * t - 3.289;
+    let L = norm360(M + 1.916 * Math.sin(rad(M)) + 0.020 * Math.sin(rad(2 * M)) + 282.634);
+    let RA = norm360(deg(Math.atan(0.91764 * Math.tan(rad(L)))));
+    RA = (RA + Math.floor(L / 90) * 90 - Math.floor(RA / 90) * 90) / 15;
+    const sinDec = 0.39782 * Math.sin(rad(L)), cosDec = Math.cos(Math.asin(sinDec));
+    const cosH = (Math.cos(rad(90.833)) - sinDec * Math.sin(rad(lat))) / (cosDec * Math.cos(rad(lat)));
+    if (cosH > 1 || cosH < -1) return null;
+    const H = (rising ? 360 - deg(Math.acos(cosH)) : deg(Math.acos(cosH))) / 15;
+    const T = H + RA - 0.06571 * t - 6.622;
+    const UT = ((T - lngH) % 24 + 24) % 24;
+    return new Date(d0 + UT * 36e5);
+  };
+  const rise = calc(true), set = calc(false);
+  // nuit aéronautique en France : coucher + 30 min jusqu'au lever − 30 min
+  return { rise, set, nightStart: set && new Date(set.getTime() + 30 * 6e4), nightEnd: rise && new Date(rise.getTime() - 30 * 6e4) };
+};
+
+// ---------- groupes météo communs METAR / TAF (seulement ce qui est écrit) ----------
+function groups(tokens) {
+  const g = {};
+  for (const t of tokens) {
+    let m;
+    if ((m = t.match(/^(VRB|\d{3})(\d{2,3})(?:G(\d{2,3}))?(KT|MPS)$/))) {
+      const k = m[4] === 'MPS' ? 1.944 : 1;
+      g.wind = { dir: m[1] === 'VRB' ? null : +m[1], spd: Math.round(+m[2] * k), gust: m[3] ? Math.round(+m[3] * k) : null };
+    } else if (t === 'CAVOK') { g.cavok = true; g.vis = 10000; g.clouds = []; g.wx = []; }
+    else if (/^\d{4}$/.test(t) && g.vis === undefined) g.vis = +t === 9999 ? 10000 : +t;
+    else if ((m = t.match(/^P?(\d+)SM$/)) && g.vis === undefined) g.vis = Math.round(+m[1] * 1609);
+    else if ((m = t.match(/^(FEW|SCT|BKN|OVC|VV)(\d{3}|\/\/\/)(CB|TCU)?$/))) {
+      (g.clouds = g.clouds || []).push({ cover: m[1], base: m[2] === '///' ? null : +m[2] * 100, type: m[3] || '' });
+      g.cavok = false;
+    } else if (t === 'NSC' || t === 'SKC' || t === 'CLR') g.clouds = [];
+    else if (t === 'NSW') g.wx = [];
+    else if (/^(\+|-|VC)?(MI|BC|PR|DR|BL|SH|TS|FZ)?(DZ|RA|SN|SG|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|SQ|FC|SS|DS)+$/.test(t) || /^(\+|-|VC)?TS$/.test(t)) (g.wx = g.wx || []).push(t);
+  }
+  return g;
+}
+function merge(base, ch) {
+  const r = Object.assign({}, base);
+  for (const k of ['wind', 'vis', 'clouds', 'wx', 'cavok']) if (ch[k] !== undefined) r[k] = ch[k];
+  if (ch.cavok) { r.vis = 10000; r.clouds = []; r.wx = []; }
+  return r;
+}
+KF.condSummary = function (c) {
+  const clouds = c.clouds || [];
+  const ceilL = clouds.find(x => ['BKN', 'OVC', 'VV'].includes(x.cover) && x.base !== null);
+  const ceiling = c.cavok ? null : ceilL ? ceilL.base : null;
+  const cb = clouds.some(x => x.type), ts = (c.wx || []).some(w => /TS/.test(w));
+  const cat = KF.flightCat(c.vis === undefined ? null : c.vis, ceiling);
+  return { ceiling, cb, ts, cat };
+};
+
+// ---------- TAF ----------
+// Retourne { issued, from, to, base, changes:[{type, prob, from, to, cond}], tx, tn }
+KF.parseTaf = function (raw, ref) {
+  if (!raw) return null;
+  ref = ref || new Date();
+  const tk = raw.replace(/=$/, '').trim().split(/\s+/);
+  let i = 0;
+  while (i < tk.length && /^(TAF|AMD|COR|RTD)$/.test(tk[i])) i++;
+  const icao = tk[i++];
+  let issued = null;
+  const mkDate = (day, hour, min) => {
+    let y = ref.getUTCFullYear(), mo = ref.getUTCMonth();
+    if (day - ref.getUTCDate() > 15) mo--; else if (ref.getUTCDate() - day > 15) mo++;
+    return new Date(Date.UTC(y, mo, day, hour, min || 0));
+  };
+  if (/^\d{6}Z$/.test(tk[i])) { issued = mkDate(+tk[i].slice(0, 2), +tk[i].slice(2, 4), +tk[i].slice(4, 6)); i++; }
+  const per = s => { const m = s.match(/^(\d{2})(\d{2})\/(\d{2})(\d{2})$/); return m ? [mkDate(+m[1], +m[2]), mkDate(+m[3], +m[4])] : null; };
+  let validity = per(tk[i] || '');
+  if (validity) i++;
+  if (!validity) return null;
+  if (validity[1] <= validity[0]) validity[1] = new Date(validity[1].getTime() + 30 * 864e5); // passage de mois
+  // découpe en segments
+  const segs = [{ type: 'BASE', from: validity[0], to: validity[1], tokens: [] }];
+  let tx = null, tn = null;
+  for (; i < tk.length; i++) {
+    const t = tk[i]; let m;
+    if (t === 'RMK') break;
+    if ((m = t.match(/^T([XN])(M?\d{2})\/(\d{2})(\d{2})Z$/))) {
+      const v = { t: m[2][0] === 'M' ? -(+m[2].slice(1)) : +m[2], at: mkDate(+m[3], +m[4]) };
+      if (m[1] === 'X') tx = v; else tn = v; continue;
+    }
+    if ((m = t.match(/^FM(\d{2})(\d{2})(\d{2})$/))) { segs.push({ type: 'FM', from: mkDate(+m[1], +m[2], +m[3]), to: validity[1], tokens: [] }); continue; }
+    if (t === 'BECMG' || t === 'TEMPO' || /^PROB\d{2}$/.test(t)) {
+      let prob = null, type = t;
+      if (/^PROB/.test(t)) { prob = +t.slice(4); type = tk[i + 1] === 'TEMPO' ? (i++, 'TEMPO') : 'PROB'; }
+      const p = per(tk[i + 1] || '');
+      if (p) i++;
+      segs.push({ type, prob, from: p ? p[0] : validity[0], to: p ? p[1] : validity[1], tokens: [] });
+      continue;
+    }
+    segs[segs.length - 1].tokens.push(t);
+  }
+  const base = merge({ wind: null, vis: null, clouds: [], wx: [], cavok: false }, groups(segs[0].tokens));
+  const changes = segs.slice(1).map(s => ({ type: s.type, prob: s.prob, from: s.from, to: s.to, cond: groups(s.tokens), raw: s.tokens.join(' ') }));
+  return { icao, raw, issued, from: validity[0], to: validity[1], base, changes, tx, tn };
+};
+
+// Conditions heure par heure : prévision dominante + temporaire (TEMPO/PROB)
+KF.tafHours = function (taf, maxH) {
+  if (!taf) return [];
+  const out = [];
+  const t0 = Math.floor(taf.from.getTime() / 36e5) * 36e5;
+  for (let t = t0; t < taf.to.getTime() && out.length < (maxH || 30); t += 36e5) {
+    const at = t + 30 * 6e4; // milieu de l'heure
+    let cur = taf.base, before = null, becoming = false;
+    for (const c of taf.changes) {
+      if (c.type === 'FM' && c.from.getTime() <= at) cur = merge(taf.base, c.cond);
+      if (c.type === 'BECMG') {
+        if (c.to.getTime() <= at) cur = merge(cur, c.cond);
+        else if (c.from.getTime() <= at) { before = cur; cur = merge(cur, c.cond); becoming = true; }
+      }
+    }
+    let catMain = KF.condSummary(cur).cat;
+    if (becoming && before) catMain = KF.worstCat(catMain, KF.condSummary(before).cat);
+    const temps = taf.changes.filter(c => (c.type === 'TEMPO' || c.type === 'PROB') && c.from.getTime() <= at && c.to.getTime() > at);
+    let tmp = null;
+    for (const c of temps) {
+      const cond = merge(cur, c.cond), s = KF.condSummary(cond);
+      if (!tmp || KF.CAT_ORDER[s.cat] > KF.CAT_ORDER[tmp.cat] || (s.ts && !tmp.ts)) tmp = Object.assign({ cond, type: c.type, prob: c.prob }, s);
+    }
+    out.push({ t: new Date(t), cond: cur, becoming, ...KF.condSummary(cur), cat: catMain, tmp });
+  }
+  return out;
+};
+
+// ---------- vent en altitude : interpolation linéaire (composantes u/v) ----------
+// levels : [{h (ft AMSL), dir, spd, temp}] triés ou non
+KF.windAt = function (levels, hFt) {
+  const L = levels.filter(l => Number.isFinite(l.h) && Number.isFinite(l.spd) && Number.isFinite(l.dir)).sort((a, b) => a.h - b.h);
+  if (!L.length) return null;
+  const uv = l => ({ u: -l.spd * Math.sin(rad(l.dir)), v: -l.spd * Math.cos(rad(l.dir)) });
+  let a = L[0], b = L[L.length - 1];
+  if (hFt <= a.h) b = a; else if (hFt >= b.h) a = b;
+  else for (let k = 1; k < L.length; k++) if (L[k].h >= hFt) { a = L[k - 1]; b = L[k]; break; }
+  const f = b.h === a.h ? 0 : (hFt - a.h) / (b.h - a.h);
+  const A = uv(a), B = uv(b), u = A.u + (B.u - A.u) * f, v = A.v + (B.v - A.v) * f;
+  const temp = Number.isFinite(a.temp) && Number.isFinite(b.temp) ? a.temp + (b.temp - a.temp) * f : null;
+  return { dir: norm360(deg(Math.atan2(-u, -v))), spd: Math.hypot(u, v), temp };
+};
 KF.COVER = COVER;
+KF.mergeCond = merge;

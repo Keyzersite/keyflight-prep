@@ -17,14 +17,16 @@ export async function onRequestGet({ request }) {
     return r.json();
   };
   try {
-    const [metar, taf] = await Promise.all([get('metar', '&hours=2'), get('taf')]);
-    // garder le METAR le plus récent par terrain
-    const latest = {};
+    const [metar, taf] = await Promise.all([get('metar', '&hours=24'), get('taf')]);
+    // METAR le plus récent par terrain + historique 24 h (brut, décodé côté page)
+    const latest = {}, hist = {};
     for (const m of metar || []) {
-      const k = m.icaoId, t = Date.parse(m.reportTime || m.obsTime || 0);
+      const k = m.icaoId, t = typeof m.obsTime === 'number' ? m.obsTime * 1000 : Date.parse(String(m.reportTime || '').replace(' ', 'T') + 'Z') || 0;
+      (hist[k] = hist[k] || []).push({ t, raw: m.rawOb });
       if (!latest[k] || t > latest[k]._t) latest[k] = Object.assign(m, { _t: t });
     }
-    return json({ metar: Object.values(latest), taf: taf || [], fetchedAt: new Date().toISOString() }, 200, 300);
+    for (const k in hist) hist[k].sort((a, b) => a.t - b.t);
+    return json({ metar: Object.values(latest), taf: taf || [], hist, fetchedAt: new Date().toISOString() }, 200, 300);
   } catch (e) {
     return json({ error: 'Source météo indisponible : ' + e.message }, 502);
   }
