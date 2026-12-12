@@ -293,6 +293,97 @@ const KFM = (function () {
       <tr><th class="rh">Nuages bas %</th>${cl}</tr><tr><th class="rh">Base cumulus*</th>${cb}</tr><tr><th class="rh">Pluie mm</th>${rr}</tr></tbody></table></div>`;
   }
 
+
+  // =====================================================================
+  // Coupe verticale de la route (équivalent automatique d'une TEMSI le long du trajet)
+  // =====================================================================
+  const PLV = [1000, 975, 950, 925, 900, 850, 800, 700, 600];
+  const PVARS = ['freezing_level_height', 'precipitation', 'weather_code', 'temperature_2m', 'wind_speed_10m', 'wind_direction_10m']
+    .concat(PLV.flatMap(p => ['cloud_cover_' + p + 'hPa', 'temperature_' + p + 'hPa', 'geopotential_height_' + p + 'hPa', 'wind_speed_' + p + 'hPa', 'wind_direction_' + p + 'hPa']));
+  const isoH = t => { const d = new Date(t); return d.toISOString().slice(0, 13) + ':00'; };
+  async function fetchProfile(points, t0, t1) {
+    const u = 'https://api.open-meteo.com/v1/forecast?latitude=' + points.map(p => p.lat.toFixed(3)).join(',') +
+      '&longitude=' + points.map(p => p.lon.toFixed(3)).join(',') + '&hourly=' + PVARS.join(',') +
+      '&wind_speed_unit=kn&timezone=GMT&start_hour=' + isoH(t0) + '&end_hour=' + isoH(t1);
+    const r = await fetch(u);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    let j = await r.json();
+    if (!Array.isArray(j)) j = [j];
+    return j.map(d => ({ elev: (d.elevation || 0) * 3.28084, t0: Date.parse(d.hourly.time[0] + ':00Z'), n: d.hourly.time.length, h: d.hourly }));
+  }
+  // niveaux complets à l'heure t : [{h ft, cc %, temp, dir, spd}]
+  function profileAt(pt, t) {
+    const i = idx(pt, t); if (i < 0) return null;
+    const H = pt.h, lv = [];
+    for (const p of PLV) {
+      const gh = H['geopotential_height_' + p + 'hPa'] && H['geopotential_height_' + p + 'hPa'][i];
+      if (!Number.isFinite(gh) || gh * 3.28084 <= pt.elev + 50) continue;
+      lv.push({ h: gh * 3.28084, cc: H['cloud_cover_' + p + 'hPa'][i], temp: H['temperature_' + p + 'hPa'][i], dir: H['wind_direction_' + p + 'hPa'][i], spd: H['wind_speed_' + p + 'hPa'][i] });
+    }
+    return { lv, iso0: Number.isFinite(H.freezing_level_height[i]) ? H.freezing_level_height[i] * 3.28084 : null, rr: H.precipitation[i], code: H.weather_code[i], elev: pt.elev,
+      sfc: { h: pt.elev + 33, dir: H.wind_direction_10m[i], spd: H.wind_speed_10m[i], temp: H.temperature_2m[i] } };
+  }
+  // conditions interpolées à une altitude
+  function condAt(pr, hFt) {
+    const L = pr.lv; if (!L.length) return null;
+    let a = L[0], b = L[L.length - 1];
+    if (hFt <= a.h) b = a; else if (hFt >= b.h) a = b;
+    else for (let k = 1; k < L.length; k++) if (L[k].h >= hFt) { a = L[k - 1]; b = L[k]; break; }
+    const f = b.h === a.h ? 0 : (hFt - a.h) / (b.h - a.h), lerp = (x, y) => x + (y - x) * f;
+    return { cc: Math.max(a.cc, b.cc) * 0.5 + lerp(a.cc, b.cc) * 0.5, temp: lerp(a.temp, b.temp) };
+  }
+
+  // samples : [{d NM, t ms, pr (profileAt), alt ft, name?}], wps : [{d, name, t}]
+  function crossSection(samples, wps, opts) {
+    const ok = samples.filter(s => s.pr);
+    if (ok.length < 2) return '';
+    const W = 1000, H = 340, pl = 52, pr = 16, pt = 34, pb = 44;
+    const D = ok[ok.length - 1].d || 1;
+    const maxAlt = Math.max(...ok.map(s => s.alt || 0));
+    const top = Math.min(10000, Math.max(6000, Math.ceil((maxAlt + 3000) / 1000) * 1000));
+    const X = d => pl + d / D * (W - pl - pr), Y = h => H - pb - Math.max(0, Math.min(h, top)) / top * (H - pt - pb);
+    let g = `<defs><pattern id="ice" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2.2" height="6" class="xs-icep"/></pattern></defs>`;
+    for (let h = 0; h <= top; h += top > 6000 ? 2000 : 1000) g += `<line x1="${pl}" x2="${W - pr}" y1="${Y(h)}" y2="${Y(h)}" class="grid"/><text x="${pl - 6}" y="${Y(h) + 4}" class="ax" text-anchor="end">${h ? h / 1000 + 'k' : '0'}</text>`;
+    // nuages et givrage
+    ok.forEach((s, k) => {
+      const x0 = k ? (X(ok[k - 1].d) + X(s.d)) / 2 : X(s.d), x1 = k < ok.length - 1 ? (X(s.d) + X(ok[k + 1].d)) / 2 : X(s.d);
+      const L = s.pr.lv;
+      L.forEach((l, i) => {
+        const lo = i ? (L[i - 1].h + l.h) / 2 : Math.max(s.pr.elev, l.h - 400), hi = i < L.length - 1 ? (l.h + L[i + 1].h) / 2 : l.h + 800;
+        if (l.cc > 8) g += `<rect x="${x0.toFixed(1)}" y="${Y(hi).toFixed(1)}" width="${(x1 - x0 + .6).toFixed(1)}" height="${(Y(lo) - Y(hi)).toFixed(1)}" class="xs-cl" fill-opacity="${(Math.min(100, l.cc) / 100 * .85).toFixed(2)}"/>`;
+        if (l.cc >= 50 && l.temp <= 0 && l.temp >= -15) g += `<rect x="${x0.toFixed(1)}" y="${Y(hi).toFixed(1)}" width="${(x1 - x0 + .6).toFixed(1)}" height="${(Y(lo) - Y(hi)).toFixed(1)}" fill="url(#ice)"/>`;
+      });
+      if (s.pr.rr > 0.05) { const hh2 = Math.min(26, 6 + s.pr.rr * 8); g += `<rect x="${x0.toFixed(1)}" y="${H - pb - hh2}" width="${(x1 - x0 + .6).toFixed(1)}" height="${hh2}" class="xs-rr"/>`; }
+      if (s.pr.code >= 95) g += `<text x="${X(s.d)}" y="${pt + 12}" class="xs-ts" text-anchor="middle">⚡</text>`;
+    });
+    // relief
+    g += `<path d="M${X(0)} ${H - pb} ` + ok.map(s => `L${X(s.d).toFixed(1)} ${Y(s.pr.elev).toFixed(1)}`).join(' ') + ` L${X(D)} ${H - pb} Z" class="xs-gnd"/>`;
+    // iso 0
+    const iso = ok.filter(s => Number.isFinite(s.pr.iso0));
+    if (iso.length > 1) {
+      g += `<path d="${iso.map((s, i) => (i ? 'L' : 'M') + X(s.d).toFixed(1) + ' ' + Y(s.pr.iso0).toFixed(1)).join(' ')}" class="xs-iso"/>`;
+      const s = iso[Math.floor(iso.length / 2)];
+      if (s.pr.iso0 < top) g += `<text x="${X(s.d) + 4}" y="${Y(s.pr.iso0) - 4}" class="xs-isol">iso 0 °C</text>`;
+    }
+    // altitude prévue
+    g += `<path d="${ok.map((s, i) => (i ? 'L' : 'M') + X(s.d).toFixed(1) + ' ' + Y(s.alt).toFixed(1)).join(' ')}" class="xs-alt"/>`;
+    // vent à l'altitude prévue
+    const step = Math.max(1, Math.round(ok.length / 9));
+    for (let k = Math.floor(step / 2); k < ok.length; k += step) {
+      const s = ok[k], w = KF.windAt([s.pr.sfc].concat(s.pr.lv), s.alt); if (!w) continue;
+      g += `<g transform="translate(${X(s.d).toFixed(1)} ${(Y(s.alt) - 16).toFixed(1)})"><text class="xs-w" text-anchor="middle" transform="rotate(${(w.dir + 180) % 360})">↑</text></g><text x="${X(s.d).toFixed(1)}" y="${(Y(s.alt) - 28).toFixed(1)}" class="xs-wl" text-anchor="middle">${Math.round(w.spd)}</text>`;
+    }
+    // points tournants
+    wps.forEach((w, i) => {
+      const x = X(Math.min(w.d, D)), anchor = i === 0 ? 'start' : i === wps.length - 1 ? 'end' : 'middle';
+      g += `<line x1="${x}" x2="${x}" y1="${pt - 6}" y2="${H - pb}" class="xs-wp"/><text x="${x}" y="${pt - 18}" class="xs-wpl" text-anchor="${anchor}">${esc(w.name)}</text><text x="${x}" y="${pt - 7}" class="xs-wpt" text-anchor="${anchor}">${w.t ? hm(new Date(w.t)) : ''}</text>`;
+    });
+    for (let d = 0; d <= D; d += D > 60 ? 20 : 10) g += `<text x="${X(d)}" y="${H - pb + 16}" class="ax" text-anchor="middle">${d}</text>`;
+    g += `<text x="${W - pr}" y="${H - 8}" class="ax" text-anchor="end">NM</text><text x="${pl - 6}" y="${pt - 18}" class="ax" text-anchor="end">ft</text>`;
+    return `<figure class="xsec"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Coupe verticale de la route">${g}</svg>
+      <figcaption><span class="k k-cl">nuages (plus foncé = plus couvert)</span><span class="k k-ice">givrage possible (nuage entre 0 et −15 °C)</span><span class="k k-iso">iso 0 °C</span><span class="k k-alt">ton altitude</span><span class="k k-rr">pluie</span><span class="k k-gnd">relief</span>${opts && opts.note ? '<span class="muted">' + esc(opts.note) + '</span>' : ''}</figcaption></figure>`;
+  }
+
   // =====================================================================
   // Explications
   // =====================================================================
@@ -313,8 +404,8 @@ const KFM = (function () {
       <p>Repère : à QNH 1013, +1 000 ft environ tous les 8 °C au-dessus de l'atmosphère standard. Avec les performances du manuel de vol, c'est elle qu'on utilise.</p>`],
     ['TEMSI et WINTEM', `<ul><li><b>TEMSI</b> (temps significatif) : carte prévue des fronts, des zones nuageuses avec leurs bases et sommets, des phénomènes (averses, orages, brouillard), de l'iso 0 °C, de la turbulence et du givrage. TEMSI France pour les vols en basse couche, valable à heure fixe (toutes les 3 h).</li>
       <li>Fronts : <b>bleu à triangles</b> froid, <b>rouge à demi-cercles</b> chaud, <b>violet</b> occlus. Le passage d'un front froid apporte averses, rafales et rotation du vent.</li>
-      <li><b>WINTEM</b> : vent et température prévus par niveau (FL020, FL050…), en barbules. KeyFlight calcule l'équivalent par le modèle Open-Meteo dans le tableau « Vents en altitude ».</li></ul>
-      <p>Les cartes officielles se consultent sur Aeroweb (Météo-France) avec ton compte pilote gratuit. Tu peux joindre une capture au dossier ci-dessus.</p>`],
+      <li><b>WINTEM</b> : vent et température prévus par niveau (FL020, FL050…), en barbules. KeyFlight calcule l'équivalent par le modèle Open-Meteo dans le tableau « Vents en altitude » et s'en sert pour le log.</li></ul>
+      <p>La coupe de la route remplace la TEMSI pour ton trajet : nuages par altitude, iso 0 °C, zones de givrage, pluie et relief, à l'heure où tu passes. Elle vient d'un modèle, pas d'un prévisionniste : les TEMSI et WINTEM officielles restent sur Aeroweb (compte pilote gratuit), dont les conditions interdisent la rediffusion. Tu peux en joindre une capture au dossier.</p>`],
     ['Nuit aéronautique', `<p>En France, la nuit aéronautique commence 30 minutes après le coucher du soleil et finit 30 minutes avant son lever. Sans qualification de vol de nuit, tu dois être posé avant. KeyFlight affiche ces heures pour chaque terrain et prévient si ton arrivée prévue tombe après.</p>`],
     ['Vent de travers', `<p>La composante de travers vaut vent × sinus de l'angle entre le vent et la piste. Repères rapides : 30° → la moitié du vent, 45° → 70 %, 60° et plus → presque tout le vent.</p>
       <p>Compare-la au vent de travers maximal démontré du manuel de vol (et à tes propres limites d'élève), rafales comprises.</p>`]
@@ -324,5 +415,6 @@ const KFM = (function () {
   }
 
   return { esc, catBadge, CAT_TXT, runwayEnds, components, windRose, compList, cloudColumn, metarText, tafStrip, tafList, histChart,
-    fetchModel, levelsAt, surfaceAt, aloftTable, modelStrip, glossary, fmtVis, fmtFt, WMO, hm };
+    fetchModel, levelsAt, surfaceAt, aloftTable, modelStrip, glossary, fmtVis, fmtFt, WMO, hm,
+    fetchProfile, profileAt, condAt, crossSection };
 })();
