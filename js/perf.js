@@ -44,6 +44,10 @@ const KFP = (function () {
     if (o.head > 0) { const hw = o.head * 0.5; d *= Math.pow(0.9, hw / 4); notes.push(`vent de face ${Math.round(o.head)} kt compté à 50 % : ×${Math.pow(0.9, hw / 4).toFixed(2)}`); }
     if (o.head < 0) { const tw = -o.head * 1.5; d *= 1 + 0.10 * tw / 2; notes.push(`vent arrière ${Math.round(-o.head)} kt compté à 150 % : +${Math.round(5 * tw)} % (estimation, hors manuel)`); }
     if (o.grass) { d *= c.grass; notes.push(`herbe sèche : +${Math.round((c.grass - 1) * 100)} % (manuel)`); }
+    if (o.wet) {
+      const k = o.grass ? (o.kind === 'ld' ? 1.35 / 1.15 : 1.30 / 1.20) : (o.kind === 'ld' ? 1.15 : 1);
+      if (k > 1) { d *= k; notes.push(`piste mouillée : +${Math.round((k - 1) * 100)} % (CAA Safety Sense 7)`); }
+    }
     if (o.slope) { const s = o.slope; d *= 1 + 0.05 * s; notes.push(`pente ${s > 0 ? 'montante' : 'descendante'} ${Math.abs(s)} % : ${s > 0 ? '+' : ''}${Math.round(5 * s)} % (estimation)`); }
     return { d, notes };
   }
@@ -125,7 +129,8 @@ const KFP = (function () {
   const SURF = s => { s = (s || '').toUpperCase(); return /ASP|CON|PEM|BIT|PAV/.test(s) ? 'dur' : /GR|TURF|UNPAVED|DIRT|GRASS/.test(s) ? 'herbe' : 'inconnue'; };
   function settings(A) {
     const S = A.S;
-    S.perf = Object.assign({ fTo: 1.33, fLd: 1.43, surf: {}, slope: {} }, S.perf || {});
+    S.perf = Object.assign({ fTo: 1.33, fLd: 1.43, surf: {}, slope: {}, lock: {}, wet: {} }, S.perf || {});
+    S.perf.lock ||= {}; S.perf.wet ||= {};
     return S.perf;
   }
   function stopMass(A, st, idx) {
@@ -154,7 +159,7 @@ const KFP = (function () {
       const slope = slopeSet !== undefined && slopeSet !== '' ? num(slopeSet, 0) : (off && off.slope) || 0;
       const comp = cond.wind && cond.wind.spd ? (cond.wind.dir === null ? { head: -cond.wind.spd, cross: cond.wind.spd } : KF.components(e.hdg, cond.wind.dir, cond.wind.spd)) : { head: 0, cross: 0 };
       const gustX = cond.wind && cond.wind.gust && cond.wind.dir !== null ? Math.abs(KF.components(e.hdg, cond.wind.dir, cond.wind.gust).cross) : Math.abs(comp.cross);
-      const o = { head: comp.head, grass: surfKey === 'herbe', slope };
+      const o = { head: comp.head, grass: surfKey === 'herbe', slope, wet: !!P.wet[ad.i], kind: 'to' };
       const row = { id: e.id, pair: e.pair, L: off ? off.L : e.L, lda: off ? off.lda : e.L, official: !!off, rawSurf: off && off.rawSurf, surf: surfKey, head: comp.head, cross: comp.cross, gustX, slope, slopeAuto: slopeSet === undefined || slopeSet === '' };
       if (doTo) {
         const roll = corrected(CHARTS.toRoll, chartDist(CHARTS.toRoll, cond.temp, pa, mTo), o);
@@ -162,7 +167,7 @@ const KFP = (function () {
         row.to = { roll: roll.d, d15: d15.d, need: d15.d * P.fTo, notes: d15.notes, raw15: chartDist(CHARTS.to15, cond.temp, pa, mTo), rawRoll: chartDist(CHARTS.toRoll, cond.temp, pa, mTo) };
       }
       if (doLd) {
-        const o2 = Object.assign({}, o, { slope: -slope }); // pente montante au décollage = descendante dans l'autre sens ; ici pente de la piste dans le sens d'atterrissage
+        const o2 = Object.assign({}, o, { slope: -slope, kind: 'ld' }); // pente montante au décollage = descendante dans l'autre sens ; ici pente de la piste dans le sens d'atterrissage
         const roll = corrected(CHARTS.ldRoll, chartDist(CHARTS.ldRoll, cond.temp, pa, mLd), o2);
         const d15 = corrected(CHARTS.ld15, chartDist(CHARTS.ld15, cond.temp, pa, mLd), o2);
         row.ld = { roll: roll.d, d15: d15.d, need: d15.d * P.fLd, notes: d15.notes, raw15: chartDist(CHARTS.ld15, cond.temp, pa, mLd), rawRoll: chartDist(CHARTS.ldRoll, cond.temp, pa, mLd) };
@@ -173,9 +178,12 @@ const KFP = (function () {
       if (gustX > num(A.ac().xwind, 15)) row.ok = row.ok === 'ko' ? 'ko' : 'tight';
       rows.push(row);
     }
-    rows.sort((a, b) => b.head - a.head);
-    const best = rows[0];
-    return { ad, r, cond, pa, mTo, mLd, doTo, doLd, rows, best, lvl: !rows.length ? 'unk' : best.ok };
+    const rank = { ok: 0, tight: 1, unk: 2, ko: 3 };
+    rows.sort((a, b) => (rank[a.ok] - rank[b.ok]) || (Math.round(b.head) - Math.round(a.head)) || ((a.surf === 'dur' ? 0 : 1) - (b.surf === 'dur' ? 0 : 1)) || ((b.lda || 0) - (a.lda || 0)));
+    const locked = P.lock[ad.i] && rows.find(w => w.id === P.lock[ad.i]);
+    const best = locked || rows[0];
+    if (best) { rows.splice(rows.indexOf(best), 1); rows.unshift(best); }
+    return { ad, r, cond, pa, mTo, mLd, doTo, doLd, rows, best, locked: !!locked, wet: !!P.wet[ad.i], lvl: !rows.length ? 'unk' : best.ok };
   }
 
   // ---------------------------------------------------------------------
@@ -189,6 +197,8 @@ const KFP = (function () {
     todr: 'TODR, distance de décollage jusqu’au passage des 15 m (50 ft) à 130 km/h. Abaque 5.05, corrigé, puis multiplié par le facteur de sécurité : c’est ce nombre qu’on compare à la longueur de piste disponible.',
     ldr: 'LDR, distance d’atterrissage depuis le passage des 15 m (125 km/h) jusqu’à l’arrêt. Abaque 5.10, corrigé, puis multiplié par le facteur de sécurité et comparé à la longueur disponible.',
     ldroll: 'Roulement à l’atterrissage : du toucher (105 km/h) à l’arrêt, freinage en bon état. Abaque 5.11.',
+    vr: 'Vitesse de rotation du manuel HR 200 : 90 km/h (49 kt). Montée initiale jusqu’aux 15 m à 130 km/h (70 kt).',
+    vapp: 'Vitesse d’approche du manuel : 125 km/h (67 kt), volets atterrissage. Vs0 indicative 96 km/h (52 kt) : vérifie dans ta section 4/5 du manuel.',
     factor: 'Facteurs de sécurité recommandés pour l’aviation légère (UK CAA, Safety Sense 7) : ×1,33 au décollage, ×1,43 à l’atterrissage. Ils couvrent un avion moins neuf, un pilotage moins parfait et les imprécisions de lecture.'
   };
   const tip = k => `<button class="tipb" type="button" data-tip="${k}" aria-label="Explication">i</button>`;
@@ -202,7 +212,12 @@ const KFP = (function () {
       <div><small>Température</small><b>${cond.temp}°C</b><em>${esc(cond.tempSrc)}</em></div>
       <div><small>Altitude-pression</small><b>${Math.round(ev.pa / 10) * 10} ft</b><em>QNH ${cond.qnh || '1013 (std)'}</em></div>
       <div><small>Masse</small><b>${ev.doTo ? Math.round(ev.mTo) : Math.round(ev.mLd)} kg</b><em>${ev.doTo ? 'au décollage' : 'à l’atterrissage'}</em></div></div>`;
-    const rwys = ev.rows.length ? ev.rows.map((w, i) => {
+    const tiles = ev.rows.length ? `<div class="pf-tiles">${ev.rows.slice().sort((x, y) => x.id.localeCompare(y.id)).map(w => `<button class="pf-tile ${w === ev.best ? 'sel' : ''} pf-${w.ok}" data-lock="${esc(ad.i + ':' + w.id)}">
+        <span class="pf-tag ${w.surf === 'herbe' ? 'g' : 'd'}">${w.surf === 'herbe' ? 'HERBE' : w.surf === 'dur' ? 'DUR' : '?'}</span><b>${esc(w.id)}</b>
+        <small>${w.L ? 'T:' + w.L + ' · L:' + w.lda + ' m' : 'longueur ?'}</small><small class="${w.slope > 0 ? 'up' : w.slope < 0 ? 'dn' : ''}">${w.slope ? (w.slope > 0 ? '↗ ' : '↘ ') + Math.abs(w.slope).toString().replace('.', ',') + ' %' : 'plane'}</small></button>`).join('')}</div>
+      <label class="chk pf-wet"><input type="checkbox" data-wet="${esc(ad.i)}" ${ev.wet ? 'checked' : ''}> 💧 Piste mouillée</label>
+      <p class="pf-why">${ev.locked ? `Piste ${esc(ev.best.id)} choisie par toi. Touche-la à nouveau pour laisser KeyFlight choisir.` : `${esc(ev.best.id)} choisie automatiquement : ${!cond.wind ? 'vent inconnu, piste en dur la plus longue' : ev.best.head >= 0 ? 'face au vent' : 'la moins défavorable au vent'}${ev.best.ok === 'ok' ? ', distances suffisantes' : ''}. Touche une autre piste pour la garder.`} Sens du tour de piste : voir la VAC.</p>` : '';
+    const rwys = ev.rows.length ? ev.rows.slice(0, 1).map((w, i) => {
       const hw = w.head >= 0 ? `▲ ${Math.round(w.head)} kt face` : `<span class="bad">▼ ${Math.round(-w.head)} kt arrière</span>`;
       const xw = `⟷ ${Math.round(Math.abs(w.cross))} kt${w.gustX > Math.abs(w.cross) + 1 ? ' (raf. ' + Math.round(w.gustX) + ')' : ''}`;
       const k = ad.i + ':' + w.pair;
@@ -220,12 +235,14 @@ const KFP = (function () {
           <div><small>TODR ${tip('todr')}</small><b>${m0(w.to.d15)} → ${m0(w.to.need)}</b><em>×${P.fTo} sécurité</em></div>` : ''}
           ${w.ld ? `<div><small>LDR ${tip('ldr')}</small><b>${m0(w.ld.d15)} → ${m0(w.ld.need)}</b><em>×${P.fLd} sécurité</em></div>
           <div><small>Roulement ${tip('ldroll')}</small><b>${m0(w.ld.roll)}</b><em>manuel brut ${m0(w.ld.rawRoll)}</em></div>` : ''}
+          ${w.to ? `<div><small>Vr ${tip('vr')}</small><b>49 kt</b><em>90 km/h, rotation</em></div>` : ''}
+          ${w.ld ? `<div><small>Vapp / Vs0 ${tip('vapp')}</small><b>67 / 52 kt</b><em>125 / 96 km/h</em></div>` : ''}
         </div>
         ${w.L ? (w.to ? bar(w.to.need, 'Décollage', w.L, 'piste') : '') + (w.ld ? bar(w.ld.need, 'Atterrissage', w.lda, 'LDA') : '') : '<p class="muted small">Longueur de piste inconnue : vérifie sur la carte VAC.</p>'}
         ${(w.to || w.ld).notes.length ? `<p class="pf-notes">${esc((w.to || w.ld).notes.join(' · '))}</p>` : ''}
       </div>`;
     }).join('') : '<p class="muted">Pistes inconnues dans la base : consulte la carte VAC.</p>';
-    return `<article class="wxc pf-card v-${ev.lvl === 'ok' ? 'good' : ev.lvl === 'tight' ? 'marginal' : ev.lvl === 'ko' ? 'poor' : ''}">${head}${env}${rwys}</article>`;
+    return `<article class="wxc pf-card v-${ev.lvl === 'ok' ? 'good' : ev.lvl === 'tight' ? 'marginal' : ev.lvl === 'ko' ? 'poor' : ''}">${head}${env}${tiles}${rwys}</article>`;
   }
 
   let lastLvl = null;
@@ -261,11 +278,14 @@ const KFP = (function () {
   document.addEventListener('change', e => {
     const A = window.KFAPP; if (!A) return;
     const t = e.target, P = settings(A);
-    if (t.dataset.surf) { P.surf[t.dataset.surf] = t.value; A.save(); render(); A.updateStatus(); }
+    if (t.dataset.wet) { P.wet[t.dataset.wet] = t.checked; A.save(); render(); A.updateStatus(); }
+    else if (t.dataset.surf) { P.surf[t.dataset.surf] = t.value; A.save(); render(); A.updateStatus(); }
     else if (t.dataset.slope !== undefined) { P.slope[t.dataset.slope] = t.value; A.save(); render(); A.updateStatus(); }
     else if (t.id === 'pf-fto' || t.id === 'pf-fld') { P[t.id === 'pf-fto' ? 'fTo' : 'fLd'] = num(t.value, t.id === 'pf-fto' ? 1.33 : 1.43); A.save(); render(); A.updateStatus(); }
   });
   document.addEventListener('click', e => {
+    const lk = e.target.closest('[data-lock]');
+    if (lk && window.KFAPP) { const A = window.KFAPP, P = settings(A), [ic, id] = lk.dataset.lock.split(':'); P.lock[ic] = P.lock[ic] === id ? undefined : id; if (!P.lock[ic]) delete P.lock[ic]; A.save(); render(); A.updateStatus(); return; }
     const b = e.target.closest('.tipb'); if (!b) return;
     const open = document.querySelector('.tippop');
     if (open) { const same = open.dataset.k === b.dataset.tip && open._b === b; open.remove(); if (same) return; }
@@ -300,6 +320,11 @@ const KFP = (function () {
     </svg>`;
   }
 
-  return { render, status, schema, CHARTS, chartDist };
+  function dossierHtml() {
+    const c = compute(); if (!c || !c.evs.length) return '';
+    return '<table class="tbl"><thead><tr><th>Terrain</th><th>Piste</th><th>Vent</th><th>TODR ×' + settings(c.A).fTo + '</th><th>LDR ×' + settings(c.A).fLd + '</th><th>Dispo</th><th>Statut</th></tr></thead><tbody>' +
+      c.evs.map(e => { const w = e.best; if (!w) return ''; return `<tr><td><b>${esc(e.ad.i)}</b> ${esc(e.r.role)}</td><td>${esc(w.id)}${e.wet ? ' 💧' : ''}</td><td>${Math.round(w.head)} kt face · ${Math.round(Math.abs(w.cross))} travers</td><td>${w.to ? m0(w.to.need) : '—'}</td><td>${w.ld ? m0(w.ld.need) : '—'}</td><td>${w.L ? w.L + ' / ' + w.lda + ' m' : '?'}</td><td>${{ ok: '✓ GO', tight: '! limite', ko: '✗ NO GO', unk: '?' }[w.ok]}</td></tr>`; }).join('') + '</tbody></table>';
+  }
+  return { render, status, schema, dossierHtml, CHARTS, chartDist };
 })();
 window.KFP = KFP;

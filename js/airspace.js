@@ -142,6 +142,7 @@ const KFZ = (function () {
       ${z.hc ? `<div class="zp-hor"><small>Horaires${dep ? ' — ton vol du ' + dep.toLocaleDateString('fr-FR') : ''}</small><pre>${esc(localize(hor, dep))}</pre></div>` : ''}
       ${z.act ? `<details><summary>Activité</summary><p>${esc(z.act)}</p></details>` : ''}
       ${z.rmk ? `<details${/pénétr|CAM|contact|auto/i.test(z.rmk) ? ' open' : ''}><summary>Conditions et remarques</summary><p>${esc(z.rmk)}</p></details>` : ''}
+      ${(() => { const o = DATA.z.filter((y, j) => y.g === z.g && j !== zi); return o.length ? `<details><summary>Autres tranches de ce contour (${o.length})</summary><p>${o.map(y => esc(zname(y)) + ' : ' + esc(hTxt(y.lo)) + ' → ' + esc(hTxt(y.hi)) + (y.cl ? ' (classe ' + esc(y.cl) + ')' : '')).join('<br>')}</p></details>` : ''; })()}
       <small class="zp-src">Source : export XML SIA du ${esc(DATA.eff || '')} (texte officiel, horaires en UTC)</small></div>`;
   }
   function draw() {
@@ -162,11 +163,17 @@ const KFZ = (function () {
       list = [];
       DATA.z.forEach((zz, zi) => { const x = DATA.box[zz.g]; if (x[0] < b.getNorth() && x[2] > b.getSouth() && x[1] < b.getEast() && x[3] > b.getWest()) list.push({ zi, z: zz }); });
     }
+    // un seul contour par géométrie (les tranches d'une même zone se superposent) : celle à ton altitude d'abord
+    const byG = new Map();
     for (const x of list) {
       if (x.z.t === 'FIR') continue;
+      const o = byG.get(x.z.g);
+      if (!o || (x.inAlt && !o.inAlt) || (!!x.inAlt === !!o.inAlt && x.z.lo.v < o.z.lo.v && x.z.lo.ref === o.z.lo.ref)) byG.set(x.z.g, x);
+    }
+    for (const x of byG.values()) {
       const z = x.z, c = ZSTYLE[z.t] || '#555';
       const strong = z.t === 'P' || z.t === 'R' || z.t === 'D' || z.t === 'TRA';
-      const pl = L.polygon(DATA.polys[z.g], { color: c, weight: x.inAlt ? 3 : 1.6, opacity: .9, fillColor: c, fillOpacity: strong ? (x.inAlt ? .28 : .12) : .05, dashArray: z.t === 'CTR' ? null : (z.t === 'SIV' || z.t === 'RMZ' ? '6 4' : null), className: 'zpoly' });
+      const pl = L.polygon(DATA.polys[z.g], { color: c, weight: x.inAlt ? 3 : 1.6, opacity: .9, fillColor: c, fillOpacity: strong ? (x.inAlt ? .18 : .06) : .03, dashArray: z.t === 'CTR' ? null : (z.t === 'SIV' || z.t === 'RMZ' ? '6 4' : null), className: 'zpoly' });
       pl.bindPopup(() => popupHtml(x.zi, x.d !== undefined ? x : null), { maxWidth: 340 });
       pl.bindTooltip(zname(z) + ' · ' + hTxt(z.lo) + ' / ' + hTxt(z.hi), { sticky: true, className: 'ztip' });
       layer.addLayer(pl);

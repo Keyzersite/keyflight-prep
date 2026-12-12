@@ -124,12 +124,22 @@ export function buildSia() {
     (rwys[A.icao] = rwys[A.icao] || { st: A.st, mv: A.mv, el: A.el, r: [] }).r.push(r);
   }
 
+  // obstacles (pour la fiche de branche : obstacle le plus haut près de la route)
+  const obst = [];
+  for (const m of x.matchAll(/<Obstacle pk="\d+" lk="\[LF\][^"]*">([\s\S]*?)<\/Obstacle>/g)) {
+    const la = +tag(m[1], 'Latitude'), lo = +tag(m[1], 'Longitude'), h = +tag(m[1], 'AmslFt');
+    if (!Number.isFinite(la) || !Number.isFinite(lo) || !h || la < 41 || la > 52 || lo < -6 || lo > 10) continue;
+    const ty = (tag(m[1], 'TypeObst') || '').replace(/\(s\)/g, '');
+    obst.push([Math.round(la * 1e4) / 1e4, Math.round(lo * 1e4) / 1e4, h, +tag(m[1], 'AglFt') || 0, ty, /nuit/i.test(tag(m[1], 'Balisage') || '') ? 1 : 0, tag(m[1], 'NumeroNom') || '']);
+  }
+
   if (!existsSync(OUT)) mkdirSync(OUT);
+  writeFileSync(join(OUT, 'obstacles.json'), JSON.stringify(obst));
   writeFileSync(join(OUT, 'espaces.json'), JSON.stringify({ eff, polys, z: out }));
   writeFileSync(join(OUT, 'pistes-sia.json'), JSON.stringify(rwys));
   const end = eff ? new Date(Date.parse(eff + 'T00:00:00Z') + 28 * 864e5).toISOString().slice(0, 10) : null;
   writeFileSync(join(OUT, 'sia-meta.json'), JSON.stringify({ source: zips[zips.length - 1], eff, end, built: new Date().toISOString(), zones: out.length, polys: polys.length }));
-  console.log(`SIA ${eff} : ${out.length} volumes, ${polys.length} contours, ${Object.keys(rwys).length} terrains avec pistes`);
+  console.log(`SIA ${eff} : ${out.length} volumes, ${polys.length} contours, ${Object.keys(rwys).length} terrains avec pistes, ${obst.length} obstacles`);
   return true;
 }
 
