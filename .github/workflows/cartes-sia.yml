@@ -1,0 +1,48 @@
+# Régénère les tuiles de carte quand un PDF du SIA est déposé dans cartes-sia/
+name: Cartes SIA en tuiles
+on:
+  push:
+    branches: [main]
+    paths: ['cartes-sia/**', 'scripts/sia_tiles.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: cartes-sia
+  cancel-in-progress: true
+jobs:
+  tuiles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Installer les outils
+        run: pip install pymupdf pyproj opencv-python-headless numpy
+      - name: Caler et découper chaque carte
+        run: |
+          shopt -s nullglob nocaseglob
+          for f in cartes-sia/*.pdf; do
+            base=$(basename "$f" .pdf); low="${base,,}"
+            case "$low" in
+              *pari*) slug=sia-rp ;;
+              *) slug="sia-$(echo "$low" | tr -c 'a-z0-9\n' '-' | sed 's/-\+/-/g;s/^-//;s/-$//')" ;;
+            esac
+            echo "::group::$f -> tiles/$slug"
+            rm -rf "tiles/$slug.new"
+            if python scripts/sia_tiles.py "$f" "tiles/$slug.new"; then
+              rm -rf "tiles/$slug" && mv "tiles/$slug.new" "tiles/$slug"
+            else
+              echo "::warning::Calage automatique impossible pour $f : carte ignorée"
+              rm -rf "tiles/$slug.new"
+            fi
+            echo "::endgroup::"
+          done
+      - name: Enregistrer les tuiles dans le dépôt
+        run: |
+          git config user.name "keyflight-bot"
+          git config user.email "keyflight-bot@users.noreply.github.com"
+          git add -A tiles
+          if git diff --cached --quiet; then echo "Rien à mettre à jour"; else git commit -m "Tuiles SIA régénérées" && git push; fi
