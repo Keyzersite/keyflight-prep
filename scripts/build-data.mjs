@@ -2,6 +2,7 @@
 // Lancé par Cloudflare Pages à chaque déploiement (build command : node scripts/build-data.mjs).
 // Usage local possible : node scripts/build-data.mjs <dossier contenant les CSV>
 import { writeFile, mkdir, readFile } from 'node:fs/promises';
+import { buildSia } from './build-sia.mjs';
 
 const SRC = 'https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/';
 const local = process.argv[2];
@@ -55,3 +56,6 @@ await mkdir('data', { recursive: true });
 await writeFile('data/aerodromes.json', JSON.stringify(out));
 await writeFile('data/meta.json', JSON.stringify({ builtAt: new Date().toISOString(), count: out.length, source: 'OurAirports' }));
 console.log(`data/aerodromes.json : ${out.length} terrains`);
+
+// Espaces aériens et pistes officielles (export XML SIA déposé dans donnees-sia/)
+try { await buildSia(); } catch (e) { console.warn('Export SIA non converti : ' + e.message); }
