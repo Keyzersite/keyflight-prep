@@ -1,6 +1,6 @@
 // Service worker : l'application s'ouvre même sans réseau (la météo, elle, demande une connexion)
-const CACHE = 'kf-v4';
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/data.js', 'js/calc.js', 'js/meteo.js', 'js/app.js',
+const CACHE = 'kf-v6';
+const SHELL = ['./', 'index.html', 'css/app.css', 'js/data.js', 'js/calc.js', 'js/meteo.js', 'js/app.js', 'js/perf.js', 'js/airspace.js', 'js/notam.js',
   'data/aerodromes.json', 'icons/icon.svg', 'manifest.webmanifest',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css'];

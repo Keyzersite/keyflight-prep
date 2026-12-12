@@ -30,6 +30,8 @@
     <a href="#carte" class="tab" data-tab="carte"><span class="tab-ico">🗺</span><span class="tab-lbl">Carte</span><i class="dot" id="st-carte"></i></a>
     <a href="#meteo" class="tab" data-tab="meteo"><span class="tab-ico">☁</span><span class="tab-lbl">Météo</span><i class="dot" id="st-meteo"></i></a>
     <a href="#avion" class="tab" data-tab="avion"><span class="tab-ico">⚖</span><span class="tab-lbl">Avion</span><i class="dot" id="st-avion"></i></a>
+    <a href="#perfs" class="tab" data-tab="perfs"><span class="tab-ico">🛫</span><span class="tab-lbl">Perfs</span><i class="dot" id="st-perfs"></i></a>
+    <a href="#notam" class="tab" data-tab="notam"><span class="tab-ico">📢</span><span class="tab-lbl">NOTAM</span><i class="dot" id="st-notam"></i></a>
     <a href="#dossier" class="tab" data-tab="dossier"><span class="tab-ico">📄</span><span class="tab-lbl">Dossier</span></a>
   </nav>
   <div class="top-actions">
@@ -61,10 +63,18 @@
         <option value="topo">Topographique</option>
         <option value="osm">OpenStreetMap</option>
       </select>
+      <select id="zones-mode" class="sel" aria-label="Espaces aériens" title="Espaces aériens (export XML SIA)">
+        <option value="route">Zones : ma route</option>
+        <option value="all">Zones : toutes</option>
+        <option value="none">Zones : masquées</option>
+      </select>
+      <button class="btn ghost" id="btn-xsec" title="Coupe verticale des espaces aériens le long de la route">⛰ Coupe</button>
       <button class="btn ghost" id="btn-reverse" title="Inverser la route (retour)">⇄</button>
       <button class="btn ghost danger" id="btn-clear" title="Effacer la route">🗑</button>
     </div>
 
+    <div class="zbanner" id="zones-banner" hidden></div>
+    <div class="xsec-map" id="xsec-map" hidden></div>
     <div class="map-wrap">
       <div id="map" aria-label="Carte de navigation"></div>
       <div class="map-hint" id="map-hint">Cherche ton terrain de départ, ou touche la carte pour poser un point.</div>
@@ -75,6 +85,7 @@
           <div class="log-sum" id="log-sum"></div>
         </div>
         <ol class="legs" id="legs"></ol>
+        <div class="log-zones" id="log-zones"></div>
         <p class="note">Données terrains : OurAirports (communautaire). Vérifie toujours sur la VAC officielle.</p>
       </aside>
     </div>
@@ -181,6 +192,14 @@
     </div>
   </section>
 
+  <!-- ============ PERFORMANCES ============ -->
+  <section class="view" id="view-perfs" hidden>
+    <div class="page" id="perfs"></div>
+  </section>
+  <section class="view" id="view-notam" hidden>
+    <div class="page" id="notam"></div>
+  </section>
+
   <!-- ============ DOSSIER ============ -->
   <section class="view" id="view-dossier" hidden>
     <div class="page">
@@ -216,5 +235,8 @@
 <script src="js/calc.js"></script>
 <script src="js/meteo.js"></script>
 <script src="js/app.js"></script>
+<script src="js/perf.js"></script>
+<script src="js/airspace.js"></script>
+<script src="js/notam.js"></script>
 </body>
 </html>
