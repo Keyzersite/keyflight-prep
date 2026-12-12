@@ -45,12 +45,13 @@ KF.computeLog = function (pts, p) {
     const { rv, dist } = KF.leg(a, b);
     const lw = p.legWinds && p.legWinds[i - 1];
     const w = lw ? KF.wind(rv, p.tas, lw.dir, lw.spd) : KF.wind(rv, p.tas, p.wdir, p.wspd);
-    const rm = norm360(rv - p.dm);
-    const cm = norm360(w.cv - p.dm);
+    const dm = p.dmAt ? p.dmAt((a.lat + b.lat) / 2, (a.lon + b.lon) / 2) : p.dm;
+    const rm = norm360(rv - dm);
+    const cm = norm360(w.cv - dm);
     const t = w.gs > 0 ? dist / w.gs * 60 : NaN;
     const f = t * p.conso / 60;
     cumT += t; cumD += dist; cumF += f;
-    legs.push({ from: a, to: b, rv, rm, x: w.x, cv: w.cv, cm, gs: w.gs, dist, t, f, cumT, cumD, cumF, wind: lw || null,
+    legs.push({ from: a, to: b, rv, rm, x: w.x, cv: w.cv, cm, gs: w.gs, dist, t, f, cumT, cumD, cumF, wind: lw || null, dm,
       eta: p.dep ? new Date(p.dep.getTime() + cumT * 6e4) : null });
   }
   return { legs, totT: cumT, totD: cumD, totF: cumF };
@@ -334,5 +335,50 @@ KF.windAt = function (levels, hFt) {
   const temp = Number.isFinite(a.temp) && Number.isFinite(b.temp) ? a.temp + (b.temp - a.temp) * f : null;
   return { dir: norm360(deg(Math.atan2(-u, -v))), spd: Math.hypot(u, v), temp };
 };
+// ---------- déclinaison magnétique : modèle magnétique mondial WMM2025 (NOAA/BGS, domaine public), valide 2025-2030 ----------
+(function () {
+  const G = [-29351.8,-1410.8,-2556.6,2951.1,1649.3,1361,-2404.1,1243.8,453.6,895,799.5,55.7,-281.1,12.1,-233.2,368.9,187.2,-138.7,-142,20.9,64.4,63.8,76.9,-115.7,-40.9,14.9,-60.7,79.5,-77,-8.8,59.3,15.8,2.5,-11.1,14.2,23.2,10.8,-17.5,2,-21.7,16.9,15,-16.8,0.9,4.6,7.8,3,-0.2,-2.5,-13.1,2.4,8.6,-8.7,-12.9,-1.3,-6.4,0.2,2,-1,-0.6,-0.9,1.5,0.9,-2.7,-3.9,2.9,-1.5,-2.5,2.4,-0.6,-0.1,-0.6,-0.1,1.1,-1,-0.2,2.6,-2,-0.2,0.3,1.2,-1.3,0.6,0.6,0.5,-0.1,-0.4,-0.2,-1.3,-0.7];
+  const H = [0,4545.4,0,-3133.6,-815.1,0,-56.6,237.5,-549.5,0,278.6,-133.9,212,-375.6,0,45.4,220.2,-122.9,43,106.1,0,-18.4,16.8,48.8,-59.8,10.9,72.7,0,-48.9,-14.4,-1,23.4,-7.4,-25.1,-2.3,0,7.1,-12.6,11.4,-9.7,12.7,0.7,-5.2,3.9,0,-24.8,12.2,8.3,-3.3,-5.2,7.2,-0.6,0.8,10,0,3.3,0,2.4,5.3,-9.1,0.4,-4.2,-3.8,0.9,-9.1,0,0,2.9,-0.6,0.2,0.5,-0.3,-1.2,-1.7,-2.9,-1.8,-2.3,0,-1.3,0.7,1,-1.4,0,0.6,-0.1,0.8,0.1,-1,0.1,0.2];
+  const GD = [12,9.7,-11.6,-5.2,-8,-1.3,-4.2,0.4,-15.6,-1.6,-2.4,-6,5.6,-7,0.6,1.4,0,0.6,2.2,0.9,-0.2,-0.4,0.9,1.2,-0.9,0.3,0.9,0,-0.1,-0.1,0.5,-0.1,-0.8,-0.8,0.8,-0.1,0.2,0,0.5,-0.1,0.3,0.2,0,0.2,0,-0.1,0.1,0.3,-0.3,0,0.3,-0.1,0.1,-0.1,0.1,0,0.1,0.1,0,-0.3,0,-0.1,-0.1,0,0,0,0,0,0,0,-0.1,0,0,-0.1,-0.1,-0.1,-0.1,0,0,0,0,0,0,0.1,0,0,0,-0.1,0,-0.1];
+  const HD = [0,-21.5,0,-27.7,-12.1,0,4,-0.3,-4.1,0,-1.1,4.1,1.6,-4.4,0,-0.5,2.2,0.4,1.7,1.9,0,0.3,-1.6,-0.4,0.9,0.7,0.9,0,0.6,0.5,-0.8,0,-1,0.6,-0.2,0,-0.2,0.5,-0.4,0.4,-0.5,-0.6,0.3,0.2,0,-0.3,0.3,-0.3,0.3,0.2,-0.1,-0.2,0.4,0.1,0,0,0,-0.2,0.1,-0.1,0.1,0,-0.1,0.2,0,0,0,0.1,0,0.1,0,0,0.1,0,0,0,0,0,0,0,-0.1,0.1,0,0,0,0,0,0,0,-0.1];
+  const N = 12, fact = [1];
+  for (let i = 1; i <= 2 * N; i++) fact[i] = fact[i - 1] * i;
+  KF.declination = function (lat, lon, date) {
+    date = date || new Date();
+    const y0 = Date.UTC(date.getUTCFullYear(), 0, 1), y1 = Date.UTC(date.getUTCFullYear() + 1, 0, 1);
+    const dt = date.getUTCFullYear() + (date.getTime() - y0) / (y1 - y0) - 2025.0;
+    // géodésique WGS84 -> géocentrique (altitude 0)
+    const A = 6378.137, F = 1 / 298.257223563, E2 = F * (2 - F), RE = 6371.2;
+    const phi = rad(lat), lam = rad(lon), sp = Math.sin(phi);
+    const Rc = A / Math.sqrt(1 - E2 * sp * sp);
+    const p = Rc * Math.cos(phi), z = Rc * (1 - E2) * sp, r = Math.hypot(p, z), phic = Math.asin(z / r);
+    const x = Math.sin(phic), c = Math.cos(phic);
+    // fonctions de Legendre associées (non normalisées, sans facteur de Condon-Shortley)
+    const P = [];
+    for (let n = 0; n <= N; n++) P.push(new Array(N + 1).fill(0));
+    P[0][0] = 1;
+    for (let m = 0; m <= N; m++) {
+      if (m > 0) P[m][m] = P[m - 1][m - 1] * (2 * m - 1) * c;
+      if (m + 1 <= N) P[m + 1][m] = x * (2 * m + 1) * P[m][m];
+      for (let n = m + 2; n <= N; n++) P[n][m] = ((2 * n - 1) * x * P[n - 1][m] - (n + m - 1) * P[n - 2][m]) / (n - m);
+    }
+    let X = 0, Y = 0, Z = 0, k = 0;
+    for (let n = 1; n <= N; n++) {
+      const ar = Math.pow(RE / r, n + 2);
+      for (let m = 0; m <= n; m++, k++) {
+        const S = Math.sqrt((m ? 2 : 1) * fact[n - m] / fact[n + m]);
+        const Pn = S * P[n][m], dPn = S * ((n + m) * (n > m ? P[n - 1][m] : 0) - n * x * P[n][m]) / c;
+        const g = G[k] + GD[k] * dt, h = H[k] + HD[k] * dt, cm = Math.cos(m * lam), sm = Math.sin(m * lam);
+        X -= ar * (g * cm + h * sm) * dPn;
+        Y += ar * m * (g * sm - h * cm) * Pn / c;
+        Z -= (n + 1) * ar * (g * cm + h * sm) * Pn;
+      }
+    }
+    const psi = phic - phi;
+    const Xg = X * Math.cos(psi) - Z * Math.sin(psi), Zg = X * Math.sin(psi) + Z * Math.cos(psi);
+    KF._lastField = { X: Xg, Y, Z: Zg };
+    return deg(Math.atan2(Y, Xg)); // positif = Est
+  };
+})();
 KF.COVER = COVER;
 KF.mergeCond = merge;
