@@ -1,0 +1,16 @@
+{
+ "title": "PARIS Région Parisienne",
+ "in_force": "26 novembre 2026",
+ "source": "carte__r_gion_parienne_edition_02_2026.pdf",
+ "bounds": [
+  0.65581,
+  47.95795,
+  4.15889,
+  49.79058
+ ],
+ "zmin": 7,
+ "zmax": 12,
+ "scale": 249974,
+ "built": "2026-12-12T04:00:56Z",
+ "licence": "Licence Ouverte — Service de l’information aéronautique (SIA)"
+}
