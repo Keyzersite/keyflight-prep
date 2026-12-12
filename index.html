@@ -50,6 +50,7 @@
       <button class="btn toggle on" id="btn-draw" title="Toucher la carte pour poser un point tournant">✎ Tracer</button>
       <label class="fld"><span>TAS</span><input id="p-tas" type="number" inputmode="numeric" min="40" max="250"><em>kt</em></label>
       <label class="fld"><span>Vent</span><input id="p-wdir" type="number" inputmode="numeric" min="0" max="360" placeholder="dir"><em>°/</em><input id="p-wspd" type="number" inputmode="numeric" min="0" max="80" placeholder="kt"><em>kt</em></label>
+      <button class="btn toggle" id="btn-wfc" title="Vent prévu par branche, à l'altitude et à l'heure de passage (modèle Open-Meteo)">🌬 Prévus</button>
       <label class="fld" title="Déclinaison magnétique, positive vers l'Est. À vérifier sur la carte."><span>Dm</span><input id="p-dm" type="number" step="0.5" inputmode="decimal"><em>°E</em></label>
       <label class="fld"><span>Départ</span><input id="p-dep" type="datetime-local"></label>
       <select id="map-layer" class="sel" aria-label="Fond de carte">
@@ -83,14 +84,49 @@
     <div class="page">
       <div class="verdict" id="wx-verdict"></div>
       <div class="row-actions">
-        <button class="btn primary" id="wx-refresh">↻ Actualiser les METAR / TAF</button>
+        <button class="btn primary" id="wx-refresh">↻ Actualiser</button>
         <div class="search small">
           <input id="wx-add" placeholder="Ajouter un terrain (OACI)" maxlength="4" autocomplete="off">
         </div>
         <span class="muted" id="wx-time"></span>
       </div>
-      <div class="cards" id="wx-cards"></div>
-      <p class="disclaimer">Indicatif : croise toujours avec le briefing officiel (Aeroweb, SOFIA-Briefing). Données : NOAA Aviation Weather Center.</p>
+      <nav class="chips" id="wx-nav" aria-label="Sections météo">
+        <button data-go="wx-s-ads">Terrains</button><button data-go="wx-s-aloft">Vents en altitude</button><button data-go="wx-s-docs">TEMSI, WINTEM, fronts</button><button data-go="wx-s-gl">Comprendre</button>
+      </nav>
+
+      <section class="wx-sec" id="wx-s-ads">
+        <div class="wx-list" id="wx-cards"></div>
+      </section>
+
+      <section class="wx-sec" id="wx-s-aloft">
+        <div class="sec-head">
+          <h2>Vents et températures en altitude</h2>
+          <label class="fld"><span>Altitude par défaut</span><input id="wa-alt" type="number" inputmode="numeric" step="500" placeholder="2500"><em>ft</em></label>
+          <label class="switch"><input type="checkbox" id="wa-use"><span>Utiliser ces vents dans le log</span></label>
+        </div>
+        <div id="wa-body"></div>
+      </section>
+
+      <section class="wx-sec" id="wx-s-docs">
+        <h2>Cartes officielles : TEMSI, WINTEM, fronts</h2>
+        <div class="links">
+          <a class="lnk" href="https://aviation.meteo.fr" target="_blank" rel="noopener"><b>Aeroweb</b><span>Météo-France aviation : TEMSI France, WINTEM, cartes des fronts, images satellite et radar. Compte pilote gratuit.</span></a>
+          <a class="lnk" href="https://sofia-briefing.aviation-civile.gouv.fr" target="_blank" rel="noopener"><b>SOFIA-Briefing</b><span>DGAC : NOTAM, SUP AIP et dossier de vol officiels pour ta route.</span></a>
+          <a class="lnk" href="https://vigilance.meteofrance.fr" target="_blank" rel="noopener"><b>Vigilance Météo-France</b><span>Orages, vent violent, neige : les alertes par département.</span></a>
+        </div>
+        <div class="docs-head">
+          <p class="muted small">Joins une capture de la TEMSI, du WINTEM ou de la carte des fronts : elle reste sur cet appareil et s’imprime dans le dossier de vol.</p>
+          <label class="btn"><input type="file" id="wx-docfile" accept="image/*" multiple hidden>📎 Joindre une capture</label>
+        </div>
+        <div class="wxdocs" id="wx-doclist"></div>
+      </section>
+
+      <section class="wx-sec" id="wx-s-gl">
+        <h2>Comprendre</h2>
+        <div id="wx-gl"></div>
+      </section>
+
+      <p class="disclaimer">Indicatif et non officiel : croise toujours avec le briefing officiel (Aeroweb, SOFIA-Briefing). METAR et TAF : NOAA Aviation Weather Center. Modèle : Open-Meteo (CC BY 4.0).</p>
     </div>
   </section>
 
@@ -169,6 +205,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="js/data.js"></script>
 <script src="js/calc.js"></script>
+<script src="js/meteo.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

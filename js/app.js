@@ -51,7 +51,8 @@ const save = () => store.set('kf.current', S);
 const ac = () => aircraft.find(a => a.id === S.acId) || aircraft[0];
 const params = () => ({
   tas: num(S.p.tas, 100), wdir: num(S.p.wdir, 0), wspd: num(S.p.wspd, 0), dm: num(S.p.dm, 0),
-  conso: num(S.fuel.conso, 25), dep: S.p.dep ? new Date(S.p.dep) : null
+  conso: num(S.fuel.conso, 25), dep: S.p.dep ? new Date(S.p.dep) : null,
+  legWinds: S.p.wmode === 'forecast' && Array.isArray(S.legW) && S.legW.length === Math.max(0, S.pts.length - 1) ? S.legW : null
 });
 
 // ---------- onglets ----------
@@ -197,7 +198,7 @@ function addPoint(p, at) {
   changed(true);
 }
 function changed(fit) {
-  save(); drawRoute(fit); renderLog(); updateStatus();
+  save(); drawRoute(fit); renderLog(); updateStatus(); scheduleWinds();
 }
 
 const routeIcon = (n, cls) => L.divIcon({ className: 'wp-ico ' + cls, html: '<b>' + n + '</b>', iconSize: [26, 26], iconAnchor: [13, 13] });
@@ -243,7 +244,7 @@ $('#log-toggle').onclick = () => { $('#log').classList.toggle('closed'); setTime
 // paramètres nav
 function bindParam(id, obj, key) {
   const el = $(id); el.value = obj[key] ?? '';
-  el.addEventListener('input', () => { obj[key] = el.value; save(); drawRoute(false); renderLog(); updateStatus(); });
+  el.addEventListener('input', () => { obj[key] = el.value; save(); drawRoute(false); renderLog(); updateStatus(); if (id === '#p-dep' || id === '#p-tas') scheduleWinds(); });
 }
 bindParam('#p-tas', S.p, 'tas'); bindParam('#p-wdir', S.p, 'wdir'); bindParam('#p-wspd', S.p, 'wspd');
 bindParam('#p-dm', S.p, 'dm'); bindParam('#p-dep', S.p, 'dep');
@@ -303,8 +304,8 @@ function renderLog() {
           <div><small>Temps</small><b>${r0(lg.t)}<em>'</em></b></div>
           <div><small>HE</small><b>${hhmmZ(lg.eta)}</b></div>
         </div>
-        <div class="leg-alt"><label>Alt <input type="number" inputmode="numeric" step="500" data-alt="${i + 1}" value="${esc(pts[i + 1].alt || '')}" placeholder="ft"></label>
-        <span>Rv ${deg3(lg.rv)} · dérive ${Number.isFinite(lg.x) ? (lg.x >= 0 ? '+' : '') + Math.round(lg.x) + '°' : '—'} · ${f1(lg.f)} L</span></div>
+        <div class="leg-alt"><label>Alt <input type="number" inputmode="numeric" step="500" data-alt="${i + 1}" value="${esc(pts[i + 1].alt || '')}" placeholder="${esc(S.p.alt || 2500)}"></label>
+        <span>${lg.wind ? '<b class="lw">🌬 ' + deg3(lg.wind.dir) + '/' + lg.wind.spd + '</b> · ' : ''}Rv ${deg3(lg.rv)} · dérive ${Number.isFinite(lg.x) ? (lg.x >= 0 ? '+' : '') + Math.round(lg.x) + '°' : '—'} · ${f1(lg.f)} L</span></div>
       </li>`;
     }
   });
@@ -325,30 +326,51 @@ $('#legs').addEventListener('click', e => {
 $('#legs').addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.f === 'name') { const li = t.closest('.pt'); S.pts[+li.dataset.i].name = t.value; save(); drawRoute(false); }
-  if (t.dataset.alt) { S.pts[+t.dataset.alt].alt = t.value; save(); }
+  if (t.dataset.alt) { S.pts[+t.dataset.alt].alt = t.value; save(); if (S.p.wmode === 'forecast' && OM) { computeLegWinds(); drawRoute(false); renderLog(); } }
 });
 
 // =====================================================================
 // METEO
 // =====================================================================
+const WX_DOCS = 'kf.wxdocs';
+let OM = null, omBusy = null, windTimer = null;
+
 function wxIds() {
   const ids = S.pts.filter(p => p.icao).map(p => p.icao).concat(S.wxExtra || []);
   return [...new Set(ids)];
+}
+// terrains de la route avec leur heure de passage prévue
+function routeAds() {
+  const res = KF.computeLog(S.pts, params()), dep = params().dep;
+  const out = [];
+  S.pts.forEach((p, i) => {
+    if (!p.icao || out.some(o => o.icao === p.icao && o.idx === i)) return;
+    const eta = i === 0 ? dep : res.legs[i - 1] && res.legs[i - 1].eta;
+    const role = i === 0 ? 'Départ' : i === S.pts.length - 1 ? 'Arrivée' : 'Escale';
+    out.push({ icao: p.icao, idx: i, eta, role, s: i === 0 ? 'D' : i === S.pts.length - 1 ? 'A' : String(i) });
+  });
+  for (const x of S.wxExtra || []) if (!out.some(o => o.icao === x)) out.push({ icao: x, idx: -1, eta: null, role: 'Ajouté', s: '' });
+  return out;
 }
 async function fetchWx() {
   const ids = wxIds();
   if (!ids.length) { renderMeteo(); return; }
   $('#wx-time').textContent = 'Chargement…';
+  const model = ensureModel(true).catch(() => null);
   try {
     const r = await fetch('api/wx?ids=' + encodeURIComponent(ids.join(',')));
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    S.wx = await r.json(); S.wxAt = Date.now(); save();
+    const j = await r.json();
+    WXH = j.hist || {}; delete j.hist;
+    S.wx = j; S.wxAt = Date.now(); save();
   } catch (e) {
-    $('#wx-time').textContent = 'Météo indisponible (' + e.message + '). Le relais ne fonctionne qu’une fois le site en ligne sur Cloudflare.';
-    renderMeteo(true); return;
+    $('#wx-time').textContent = 'METAR/TAF indisponibles (' + e.message + ').';
+    await model; renderMeteo(true); return;
   }
+  await model;
   renderMeteo(); updateStatus();
 }
+let WXH = {}; // historique 24 h (en mémoire seulement)
 $('#wx-refresh').onclick = fetchWx;
 $('#wx-add').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
@@ -356,77 +378,262 @@ $('#wx-add').addEventListener('keydown', e => {
   if (!/^[A-Z]{4}$/.test(v)) return toast('Code OACI à 4 lettres');
   S.wxExtra = [...new Set([...(S.wxExtra || []), v])]; e.target.value = ''; save(); fetchWx();
 });
+$('#wx-nav').addEventListener('click', e => {
+  const b = e.target.closest('[data-go]'); if (!b) return;
+  document.getElementById(b.dataset.go).scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
 
 function wxFor(icao) {
   const w = S.wx || {};
   const m = (w.metar || []).find(x => x.icaoId === icao);
   const t = (w.taf || []).find(x => x.icaoId === icao);
-  return { metar: m ? KF.parseMetar(m.rawOb) : null, rawTaf: t ? t.rawTAF : null, obs: m ? m.reportTime || m.obsTime : null };
+  const obs = m ? (typeof m.obsTime === 'number' ? new Date(m.obsTime * 1000) : new Date(String(m.reportTime || '').replace(' ', 'T') + 'Z')) : null;
+  const taf = t ? KF.parseTaf(t.rawTAF, new Date(S.wxAt || Date.now())) : null;
+  return { metar: m ? KF.parseMetar(m.rawOb) : null, rawTaf: t ? t.rawTAF : null, taf, obs };
 }
-const CAT = { good: ['Bonnes', 'good'], marginal: ['Marginales', 'marg'], poor: ['Mauvaises', 'poor'], unknown: ['Inconnues', 'unk'] };
-function bestRunway(a, wind) {
-  if (!a || !a.r || !wind || wind.dir === null) return null;
-  let best = null;
-  for (const r of a.r) {
-    for (const [id, hd] of [[r.le, r.lh], [r.he, r.hh]]) {
-      const n = parseInt(id, 10); if (!n && !hd) continue;
-      const hdg = hd ? +hd : n * 10;
-      const c = KF.components(hdg, wind.dir, wind.spd);
-      if (!best || c.head > best.head) best = { id, ...c, L: r.L };
+const xwMax = () => num(ac().xwind, 15);
+
+// ---------- modèle Open-Meteo : vents en altitude + prévision de surface ----------
+function samplePoints() {
+  const pts = [], res = KF.computeLog(S.pts, params());
+  wxIds().forEach(i => { const a = AD.byId[i]; if (a) pts.push({ key: 'ad:' + i, lat: a.la, lon: a.lo }); });
+  res.legs.forEach((lg, i) => pts.push({ key: 'leg:' + i, lat: (lg.from.lat + lg.to.lat) / 2, lon: (lg.from.lon + lg.to.lon) / 2 }));
+  return pts;
+}
+async function ensureModel(force) {
+  const pts = samplePoints();
+  if (!pts.length) return null;
+  const sig = pts.map(p => p.lat.toFixed(2) + ',' + p.lon.toFixed(2)).join(';');
+  if (OM && OM.sig === sig && Date.now() - OM.at < (force ? 15 : 60) * 6e4) return OM;
+  if (omBusy && omBusy.sig === sig) return omBusy.p;
+  const p = KFM.fetchModel(pts).then(data => {
+    OM = { sig, at: Date.now(), byKey: Object.fromEntries(pts.map((q, k) => [q.key, data[k]])) };
+    omBusy = null; return OM;
+  }).catch(e => { omBusy = null; OM = OM && OM.sig === sig ? OM : null; S.omErr = e.message; throw e; });
+  omBusy = { sig, p };
+  return p;
+}
+const legAlt = i => num(S.pts[i + 1] && S.pts[i + 1].alt, num(S.p.alt, 2500));
+function computeLegWinds() {
+  if (!OM) return false;
+  const p = params();
+  let lw = [];
+  for (let pass = 0; pass < 2; pass++) {
+    const res = KF.computeLog(S.pts, Object.assign({}, p, { legWinds: pass ? lw : null }));
+    const next = res.legs.map((lg, i) => {
+      const pt = OM.byKey['leg:' + i]; if (!pt || !p.dep) return null;
+      const t = p.dep.getTime() + (lg.cumT - (Number.isFinite(lg.t) ? lg.t / 2 : 0)) * 6e4;
+      const lv = KFM.levelsAt(pt, t); if (!lv) return null;
+      const w = KF.windAt(lv, legAlt(i));
+      return w ? { dir: Math.round(w.dir), spd: Math.round(w.spd), temp: w.temp === null ? null : Math.round(w.temp), alt: legAlt(i), t } : null;
+    });
+    lw = next;
+  }
+  S.legW = lw; save();
+  return true;
+}
+function scheduleWinds() {
+  if (S.p.wmode !== 'forecast') return;
+  clearTimeout(windTimer);
+  windTimer = setTimeout(() => {
+    ensureModel(false).then(() => { if (computeLegWinds()) { drawRoute(false); renderLog(); updateStatus(); if (!$('#view-meteo').hidden) renderMeteo(); } })
+      .catch(e => toast('Vents prévus indisponibles (' + e.message + ')'));
+  }, 700);
+}
+function setWindMode(on) {
+  S.p.wmode = on ? 'forecast' : 'manual'; save();
+  $('#btn-wfc').classList.toggle('on', on);
+  $('#p-wdir').disabled = $('#p-wspd').disabled = on;
+  const cb = $('#wa-use'); if (cb) cb.checked = on;
+  if (on) { toast('Vents prévus par branche : calcul en cours…'); scheduleWinds(); }
+  else { drawRoute(false); renderLog(); updateStatus(); }
+}
+$('#btn-wfc').onclick = () => setWindMode(S.p.wmode !== 'forecast');
+
+// ---------- évaluation automatique (TAF à l'heure de passage, METAR, nuit, vent de travers) ----------
+function assess() {
+  const out = [], ads = routeAds().filter(a => a.idx >= 0);
+  const now = Date.now(), lvlOf = c => c === 'IFR' || c === 'LIFR' ? 'nogo' : c === 'MVFR' ? 'warn' : null;
+  for (const a of ads) {
+    const ad = AD.byId[a.icao], w = wxFor(a.icao), t = a.eta ? a.eta.getTime() : now;
+    const when = a.eta ? KFM.hm(a.eta) : 'maintenant';
+    let wind = null, src = null;
+    const hour = w.taf && KF.tafHours(w.taf, 40).find(h => t >= h.t.getTime() && t < h.t.getTime() + 36e5);
+    if (hour) {
+      src = 'TAF';
+      const l = lvlOf(hour.cat);
+      if (l) out.push({ lvl: l, txt: `${a.icao} à ${when} : prévu ${hour.cat}` + (hour.ceiling !== null ? ` (plafond ${hour.ceiling} ft)` : '') + (hour.cond.vis < 8000 ? ` (visi ${KFM.fmtVis(hour.cond.vis)})` : '') });
+      if (hour.ts || hour.cb) out.push({ lvl: 'warn', txt: `${a.icao} à ${when} : orage ou CB prévus` });
+      if (hour.tmp) {
+        const lt = lvlOf(hour.tmp.cat);
+        if (lt || hour.tmp.ts) out.push({ lvl: 'warn', txt: `${a.icao} à ${when} : ${hour.tmp.type === 'TEMPO' ? 'temporairement' : 'probabilité ' + hour.tmp.prob + ' %'} ${hour.tmp.cat}${hour.tmp.ts ? ' avec orage' : ''}` });
+      }
+      wind = hour.tmp && hour.tmp.cond.wind && (hour.tmp.cond.wind.gust || 0) > ((hour.cond.wind || {}).gust || 0) ? hour.tmp.cond.wind : hour.cond.wind;
+    } else if (w.metar && Math.abs(t - now) < 2 * 36e5) {
+      src = 'METAR';
+      const c = KF.flightCat(w.metar.vis, w.metar.ceiling), l = lvlOf(c);
+      if (l) out.push({ lvl: l, txt: `${a.icao} : ${c} observé (METAR)` });
+      if (w.metar.cb || w.metar.wx.some(x => /TS/.test(x))) out.push({ lvl: 'warn', txt: `${a.icao} : orage ou CB observés` });
+      wind = w.metar.wind;
+    } else if (OM && OM.byKey['ad:' + a.icao]) {
+      const s = KFM.surfaceAt(OM.byKey['ad:' + a.icao], t);
+      if (s) {
+        src = 'modèle';
+        const base = Number.isFinite(s.temp) && Number.isFinite(s.dew) ? (s.temp - s.dew) * 400 : null;
+        if (s.code >= 95) out.push({ lvl: 'warn', txt: `${a.icao} à ${when} : orage prévu par le modèle` });
+        if (s.code === 45 || s.code === 48 || (base !== null && base < 300 && s.low > 60)) out.push({ lvl: 'warn', txt: `${a.icao} à ${when} : brouillard ou nuages très bas possibles (modèle)` });
+        wind = { dir: s.wdir, spd: Math.round(s.wspd), gust: s.gust > s.wspd + 8 ? Math.round(s.gust) : null };
+      }
+    }
+    if (!src) out.push({ lvl: 'info', txt: `${a.icao} : ni TAF ni METAR utilisables pour ${when}. Ajoute un terrain voisin.` });
+    if (wind && ad) {
+      const comps = KFM.components(ad, wind);
+      const best = comps[0];
+      if (best && best.head !== null && best.crossG > xwMax()) out.push({ lvl: 'warn', txt: `${a.icao} à ${when} : vent de travers ${Math.round(best.crossG)} kt sur la meilleure piste (${best.id}), limite ${xwMax()} kt` });
+    }
+    if (ad && a.eta) {
+      const sun = KF.sun(ad.la, ad.lo, a.eta);
+      if (sun.nightStart && (a.eta > sun.nightStart || a.eta < sun.nightEnd)) out.push({ lvl: 'nogo', txt: `${a.icao} à ${when} : nuit aéronautique (de ${KFM.hm(sun.nightStart)} à ${KFM.hm(sun.nightEnd)})` });
     }
   }
-  return best;
+  const lvl = out.some(o => o.lvl === 'nogo') ? 'poor' : out.some(o => o.lvl === 'warn') ? 'marginal' : ads.length ? 'good' : null;
+  return { items: out, lvl };
 }
+
+// ---------- rendu de la page ----------
 function nearMetar(icao) {
   const a = AD.byId[icao]; if (!a) return '';
   const near = AD.list.filter(b => (b.t === 'm' || b.t === 'l') && b.i !== icao && !wxIds().includes(b.i))
     .map(b => ({ b, d: KF.leg({ lat: a.la, lon: a.lo }, { lat: b.la, lon: b.lo }).dist }))
-    .sort((x, y) => x.d - y.d).slice(0, 2);
+    .sort((x, y) => x.d - y.d).slice(0, 3);
   if (!near.length) return '';
-  return '<div class="row-actions">' + near.map(n => `<button class="btn sm" data-addwx="${esc(n.b.i)}">+ ${esc(n.b.i)} <small>${r0(n.d)} NM</small></button>`).join('') + '</div>';
+  return '<div class="row-actions near"><span class="muted small">Terrains voisins avec METAR probable :</span>' + near.map(n => `<button class="btn sm" data-addwx="${esc(n.b.i)}">+ ${esc(n.b.i)} <small>${r0(n.d)} NM</small></button>`).join('') + '</div>';
 }
 $('#wx-cards').addEventListener('click', e => {
-  const b = e.target.closest('[data-addwx]'); if (!b) return;
-  S.wxExtra = [...new Set([...(S.wxExtra || []), b.dataset.addwx])]; save(); fetchWx();
+  const b = e.target.closest('[data-addwx]');
+  if (b) { S.wxExtra = [...new Set([...(S.wxExtra || []), b.dataset.addwx])]; save(); fetchWx(); return; }
+  const d = e.target.closest('[data-delwx]');
+  if (d) { S.wxExtra = (S.wxExtra || []).filter(x => x !== d.dataset.delwx); save(); renderMeteo(); }
 });
+const ago = d => { const m = Math.round((Date.now() - d) / 6e4); return m < 60 ? 'il y a ' + m + ' min' : 'il y a ' + Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0'); };
+
+function adCard(a) {
+  const ad = AD.byId[a.icao], w = wxFor(a.icao), m = w.metar;
+  const marks = [];
+  if (a.eta) marks.push({ t: a.eta.getTime(), s: a.s ? '▼' + a.s : '▼', l: a.role + ' prévu à ' + KFM.hm(a.eta) });
+  const sun = ad ? KF.sun(ad.la, ad.lo, a.eta || new Date()) : null;
+  if (sun && sun.nightStart) marks.push({ t: sun.nightStart.getTime(), s: '☾', l: 'Début de la nuit aéronautique ' + KFM.hm(sun.nightStart) });
+  const cat = m ? KF.flightCat(m.vis, m.ceiling) : 'UNK';
+  const verdict = m ? KF.category(m) : 'unknown';
+  const stale = w.obs && Date.now() - w.obs > 90 * 6e4;
+  const head = `<header><h3>${esc(a.icao)}</h3><div class="wxc-name"><b>${esc(ad ? ad.n : '')}</b><small>${esc(a.role)}${a.eta ? ' · ' + KFM.hm(a.eta) : ''}${ad ? ' · ' + ad.e + ' ft' : ''}</small></div>
+    ${m ? KFM.catBadge(cat) : ''}${w.obs ? `<span class="age${stale ? ' stale' : ''}">METAR ${ago(w.obs)}</span>` : ''}
+    ${a.role === 'Ajouté' ? `<button class="btn sm ghost" data-delwx="${esc(a.icao)}" title="Retirer">✕</button>` : ''}</header>`;
+  let body = '';
+  if (m) {
+    const comps = KFM.components(ad, m.wind), best = comps.find(c => c.head !== null && c.head >= -0.5);
+    const da = ad ? KF.densityAlt(ad.e, m.qnh, m.temp) : null, spread = m.temp !== null && m.dew !== null ? m.temp - m.dew : null;
+    body += `<div class="wxc-grid">
+      <div class="wxc-wind">${KFM.windRose(ad, m.wind, best)}${KFM.compList(comps, xwMax())}</div>
+      <div class="tiles">
+        <div><small>Visibilité</small><b>${m.cavok ? '≥ 10 km' : KFM.fmtVis(m.vis)}</b></div>
+        <div class="${spread !== null && spread <= 2 ? 'warnt' : ''}"><small>Temp / rosée</small><b>${m.temp ?? '—'}° / ${m.dew ?? '—'}°</b><em>${spread !== null ? 'écart ' + spread + '°' + (spread <= 2 ? ' · risque brouillard' : '') : ''}</em></div>
+        <div><small>QNH</small><b>${m.qnh ?? '—'}<span class="u"> hPa</span></b></div>
+        <div class="${da && da.da > (ad.e + 1500) ? 'warnt' : ''}"><small>Altitude densité</small><b>${da ? KFM.fmtFt(Math.round(da.da / 50) * 50) : '—'}</b><em>${da ? 'pression ' + KFM.fmtFt(Math.round(da.pa / 10) * 10) : ''}</em></div>
+        <div><small>Soleil</small><b class="sm">↑ ${KFM.hm(sun && sun.rise)} · ↓ ${KFM.hm(sun && sun.set)}</b><em>nuit aéro ${KFM.hm(sun && sun.nightStart)}</em></div>
+        <div><small>Plafond</small><b>${m.ceiling !== null ? KFM.fmtFt(m.ceiling) : m.cavok ? 'CAVOK' : 'aucun'}</b><em>${KFM.CAT_TXT[cat] ? '' : ''}</em></div>
+      </div>
+      <div class="wxc-clouds">${KFM.cloudColumn(m.clouds, m.cavok)}</div>
+    </div>
+    ${m.wx.length || m.cb ? `<p class="wxph">⚠ ${m.wx.map(KF.wxText).map(esc).join(', ')}${m.cb ? (m.wx.length ? ' · ' : '') + 'CB / TCU signalés' : ''}</p>` : ''}
+    <p class="wxc-txt">${esc(KFM.metarText(m))}</p>`;
+  } else {
+    body += `<p class="muted">Pas de METAR pour ce terrain${S.wx ? '' : ' (pas encore chargé)'} : c'est normal pour la plupart des petits aérodromes.</p>${nearMetar(a.icao)}`;
+  }
+  if (w.taf) {
+    const hours = KF.tafHours(w.taf, 30);
+    body += `<h4>TAF heure par heure <small>${KFM.hm(w.taf.from)} → ${KFM.hm(w.taf.to)}${w.taf.issued ? ' · émis ' + ago(w.taf.issued) : ''}</small></h4>${KFM.tafStrip(hours, marks)}
+      <details><summary>TAF en clair</summary>${KFM.tafList(w.taf)}</details>`;
+  } else if (OM && OM.byKey['ad:' + a.icao]) {
+    const from = Math.floor(Math.min(Date.now(), a.eta ? a.eta.getTime() - 2 * 36e5 : Date.now()) / 36e5) * 36e5;
+    body += `<h4>Prévision du modèle <small>pas de TAF ici · Open-Meteo, non officiel</small></h4>${KFM.modelStrip(OM.byKey['ad:' + a.icao], from, 18, marks)}
+      <p class="muted small">* Base des cumulus estimée par l'écart température / rosée (400 ft par degré). Indication grossière.</p>`;
+  }
+  if (WXH[a.icao] && WXH[a.icao].length > 2) body += `<details><summary>Historique 24 h (${WXH[a.icao].length} METAR)</summary>${KFM.histChart(WXH[a.icao])}</details>`;
+  if (m || w.rawTaf) body += `<details><summary>Messages bruts</summary>${m ? '<pre>' + esc(m.raw) + '</pre>' : ''}${w.rawTaf ? '<pre>' + esc(w.rawTaf) + '</pre>' : ''}</details>`;
+  return `<article class="wxc v-${verdict}">${head}${body}</article>`;
+}
+
+function aloftCols() {
+  if (!OM) return [];
+  const res = KF.computeLog(S.pts, params()), dep = params().dep;
+  return res.legs.map((lg, i) => {
+    const pt = OM.byKey['leg:' + i]; if (!pt) return null;
+    const t = dep ? dep.getTime() + (lg.cumT - (Number.isFinite(lg.t) ? lg.t / 2 : 0)) * 6e4 : Date.now();
+    const nm = p => p.icao || p.name;
+    return { label: nm(lg.from) + ' → ' + nm(lg.to), sub: KFM.hm(new Date(t)) + ' · alt ' + legAlt(i), levels: KFM.levelsAt(pt, t), sfc: KFM.surfaceAt(pt, t), alt: legAlt(i), lw: S.legW && S.legW[i] };
+  }).filter(Boolean);
+}
+function renderAloft() {
+  const box = $('#wa-body');
+  if (S.pts.length < 2) { box.innerHTML = '<div class="empty-card">Trace au moins une branche pour voir les vents prévus le long de ta route.</div>'; return; }
+  if (!OM) { box.innerHTML = `<div class="empty-card">${S.omErr ? 'Modèle indisponible (' + esc(S.omErr) + ').' : 'Chargement du modèle…'}</div>`; return; }
+  const cols = aloftCols();
+  box.innerHTML = KFM.aloftTable(cols) +
+    `<div class="wa-sum">${cols.map(c => c.lw ? `<span><b>${esc(c.label)}</b> ${String(c.lw.dir).padStart(3, '0')}°/${c.lw.spd} kt à ${c.lw.alt} ft${c.lw.temp !== null ? ', ' + (c.lw.temp > 0 ? '+' : '') + c.lw.temp + '°' : ''}</span>` : '').join('')}</div>
+    <p class="muted small">Chaque colonne : milieu de la branche à l'heure où tu y passes. Ligne surlignée : altitude prévue de la branche (modifiable dans le log). Modèle Open-Meteo (Météo-France, ECMWF…), données CC BY 4.0, calculé ${ago(OM.at)}. Non officiel : compare au WINTEM d'Aeroweb.</p>`;
+}
+
+function renderDocs() {
+  const docs = store.get(WX_DOCS, []);
+  $('#wx-doclist').innerHTML = docs.length ? docs.map((d, i) => `<figure class="wxdoc"><img src="${d.data}" alt="${esc(d.name)}" loading="lazy">
+    <figcaption><input value="${esc(d.name)}" data-docname="${i}" aria-label="Titre"><small class="${Date.now() - d.at > 6 * 36e5 ? 'stale' : ''}">ajouté ${ago(d.at)}</small><button class="btn sm danger" data-deldoc="${i}">✕</button></figcaption></figure>`).join('')
+    : '<p class="muted small">Aucune capture jointe.</p>';
+}
+$('#wx-docfile').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  const docs = store.get(WX_DOCS, []);
+  for (const f of files) {
+    try {
+      const img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = URL.createObjectURL(f); });
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      docs.push({ name: f.name.replace(/\.[^.]+$/, ''), at: Date.now(), data: c.toDataURL('image/jpeg', 0.82) });
+    } catch (err) { toast('Image illisible : ' + f.name); }
+  }
+  while (docs.length > 6) docs.shift();
+  try { localStorage.setItem(WX_DOCS, JSON.stringify(docs)); } catch (err) { toast('Mémoire pleine : supprime une capture'); }
+  renderDocs();
+};
+$('#wx-doclist').addEventListener('click', e => {
+  const b = e.target.closest('[data-deldoc]'); if (!b) return;
+  const docs = store.get(WX_DOCS, []); docs.splice(+b.dataset.deldoc, 1); store.set(WX_DOCS, docs); renderDocs();
+});
+$('#wx-doclist').addEventListener('change', e => {
+  const t = e.target; if (t.dataset.docname === undefined) return;
+  const docs = store.get(WX_DOCS, []); docs[+t.dataset.docname].name = t.value; store.set(WX_DOCS, docs);
+});
+$('#wa-use').onchange = e => setWindMode(e.target.checked);
+$('#wa-alt').addEventListener('input', e => { S.p.alt = e.target.value; save(); if (S.p.wmode === 'forecast') { computeLegWinds(); drawRoute(false); renderLog(); } renderAloft(); renderLog(); });
+
 function renderMeteo(failed) {
   const ids = wxIds(), box = $('#wx-cards');
-  if (S.wxAt && !failed) $('#wx-time').textContent = 'Mis à jour à ' + new Date(S.wxAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-  if (!ids.length) { box.innerHTML = '<div class="empty-card">Trace d’abord ta route dans l’onglet Carte : les METAR et TAF des terrains s’afficheront ici.</div>'; $('#wx-verdict').innerHTML = ''; return; }
-  let worst = 'good', any = false;
-  box.innerHTML = ids.map(icao => {
-    const a = AD.byId[icao], w = wxFor(icao), m = w.metar;
-    if (!m) return `<article class="wx-card"><header><h3>${esc(icao)}</h3><span>${esc(a ? a.n : '')}</span></header>
-      <p class="muted">Pas de METAR pour ce terrain${S.wx ? '' : ' (pas encore chargé)'}.</p>
-      ${nearMetar(icao)}
-      ${w.rawTaf ? '<pre>' + esc(w.rawTaf) + '</pre>' : ''}</article>`;
-    any = true;
-    const cat = KF.category(m);
-    if (cat === 'poor' || (cat === 'marginal' && worst === 'good')) worst = cat;
-    const br = bestRunway(a, m.wind);
-    const wind = m.wind ? (m.wind.dir === null ? 'VRB' : deg3(m.wind.dir)) + ' / ' + m.wind.spd + ' kt' + (m.wind.gust ? ' G' + m.wind.gust : '') : '—';
-    const clouds = m.cavok ? 'CAVOK' : m.clouds.length ? m.clouds.map(c => c.cover + ' ' + (c.base ?? '///') + (c.type ? ' ' + c.type : '')).join('<br>') : 'Pas de nuage significatif';
-    return `<article class="wx-card cat-${CAT[cat][1]}">
-      <header><h3>${esc(icao)}</h3><span>${esc(a ? a.n : '')}</span><b class="badge ${CAT[cat][1]}">${CAT[cat][0]}</b></header>
-      <div class="tiles">
-        <div><small>Vent</small><b>${wind}</b>${m.wind && m.wind.var ? `<em>${m.wind.var[0]}°–${m.wind.var[1]}°</em>` : ''}</div>
-        <div><small>Visibilité</small><b>${m.vis === null ? '—' : m.vis >= 10000 ? '≥ 10 km' : (m.vis / 1000).toFixed(1).replace('.', ',') + ' km'}</b></div>
-        <div><small>Nuages</small><b class="sm">${clouds}</b></div>
-        <div><small>Temp / rosée</small><b>${m.temp ?? '—'}° / ${m.dew ?? '—'}°</b></div>
-        <div><small>QNH</small><b>${m.qnh ?? '—'} hPa</b></div>
-        ${br ? `<div><small>Piste ${esc(br.id)}</small><b>${r0(Math.abs(br.head))} kt ${br.head >= 0 ? 'face' : 'arrière'}</b><em>travers ${r0(Math.abs(br.cross))} kt</em></div>` : ''}
-      </div>
-      ${m.wx.length ? `<p class="wxph">⚠ ${m.wx.map(KF.wxText).map(esc).join(', ')}</p>` : ''}
-      ${m.cb ? '<p class="wxph">⚠ CB / TCU signalés</p>' : ''}
-      <details open><summary>METAR</summary><pre>${esc(m.raw)}</pre></details>
-      ${w.rawTaf ? `<details><summary>TAF</summary><pre>${esc(w.rawTaf)}</pre></details>` : ''}
-    </article>`;
-  }).join('');
-  const v = !any ? null : worst;
-  S.wxCat = v;
-  $('#wx-verdict').innerHTML = v ? verdictHtml(v === 'good' ? 'go' : v === 'marginal' ? 'warn' : 'nogo',
-    v === 'good' ? 'Conditions observées bonnes' : v === 'marginal' ? 'Conditions marginales sur au moins un terrain' : 'Conditions mauvaises sur au moins un terrain',
-    'Indication sur les METAR observés. Regarde les TAF pour l’heure de ton vol.') : '';
+  if (S.wxAt && !failed) $('#wx-time').textContent = 'METAR/TAF ' + ago(S.wxAt);
+  $('#wa-use').checked = S.p.wmode === 'forecast';
+  $('#wa-alt').value = S.p.alt || '';
+  if (!$('#wx-gl').innerHTML) $('#wx-gl').innerHTML = KFM.glossary();
+  renderDocs();
+  renderAloft();
+  if (!ids.length) { box.innerHTML = '<div class="empty-card">Trace d’abord ta route dans l’onglet Carte : la météo des terrains s’affichera ici, à l’heure de ton passage.</div>'; $('#wx-verdict').innerHTML = ''; S.wxCat = null; return; }
+  box.innerHTML = routeAds().map(adCard).join('');
+  const as = assess();
+  S.wxCat = S.wx || OM ? as.lvl : null;
+  const lvl = { good: 'go', marginal: 'warn', poor: 'nogo' }[as.lvl];
+  $('#wx-verdict').innerHTML = lvl && (S.wx || OM) ? verdictHtml(lvl,
+    lvl === 'go' ? 'Rien de bloquant à l’heure de tes passages' : lvl === 'warn' ? 'Points d’attention sur la route' : 'Conditions défavorables pour un vol VFR',
+    'TAF à l’heure prévue de chaque terrain, à défaut METAR ou modèle. Croise avec le briefing officiel.') +
+    (as.items.length ? '<ul class="reasons">' + as.items.map(i => `<li class="r-${i.lvl}">${esc(i.txt)}</li>`).join('') + '</ul>' : '') : '';
 }
 function verdictHtml(kind, title, sub) {
   const lbl = { go: 'GO', warn: 'ATTENTION', nogo: 'NO GO' }[kind];
@@ -570,6 +777,7 @@ function acForm(a) {
   <label>Capacité carburant utilisable (L)<input name="cap" type="number" value="${a.fuel.capacity}"></label>
   <label>Vitesse de croisière TAS (kt)<input name="tas" type="number" value="${a.tas}"></label>
   <label>Consommation (L/h)<input name="conso" type="number" step="0.5" value="${a.conso}"></label>
+  <label>Vent de travers max démontré (kt)<input name="xwind" type="number" value="${a.xwind ?? 15}"></label>
   <label class="full">Enveloppe de centrage : un point par ligne « bras ; masse », dans l'ordre du contour
     <textarea name="env" rows="6">${a.envelope.map(p => p[0] + ' ; ' + p[1]).join('\n')}</textarea></label>
   <label class="full">Source / remarques<input name="source" value="${esc(a.source || '')}"></label>
@@ -585,7 +793,7 @@ function readAcForm(old) {
   if (g('armBag')) stations.push({ id: 'bag', label: 'Bagages', arm: num(g('armBag'), 1), def: 0, max: g('bagMax') ? num(g('bagMax'), 0) : undefined });
   return { id: g('id').toUpperCase(), type: g('type'), emptyMass: num(g('emptyMass'), 0), emptyArm: num(g('emptyArm'), 0), mtow: num(g('mtow'), 0),
     stations, fuel: { arm: num(g('armFuel'), 1), capacity: num(g('cap'), 0), density: (old && old.fuel.density) || 0.72 },
-    envelope: env, tas: num(g('tas'), 100), conso: num(g('conso'), 25), source: g('source') };
+    envelope: env, tas: num(g('tas'), 100), conso: num(g('conso'), 25), xwind: num(g('xwind'), 15), source: g('source') };
 }
 function saveAc(nw, oldId) {
   const i = aircraft.findIndex(a => a.id === oldId);
@@ -610,17 +818,17 @@ function renderDossier() {
   const depD = p.dep;
   let h = `<header class="d-head"><div><h1>${esc(S.name || autoName() || 'Navigation')}</h1>
     <p>${depD ? depD.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' · départ ' + hhmmZ(depD) + ' (' + depD.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + ' loc.)' : ''}</p></div>
-    <div class="d-meta"><b>${esc(st.a.id)}</b> ${esc(st.a.type)}<br>TAS ${r0(p.tas)} kt · vent ${S.p.wspd ? deg3(p.wdir) + '/' + r0(p.wspd) + ' kt' : 'calme'} · Dm ${p.dm}°E<br>AIRAC ${airacLabel().replace(/_/g, ' ')}</div></header>`;
+    <div class="d-meta"><b>${esc(st.a.id)}</b> ${esc(st.a.type)}<br>TAS ${r0(p.tas)} kt · vent ${S.p.wmode === 'forecast' ? 'prévu par branche (modèle)' : S.p.wspd ? deg3(p.wdir) + '/' + r0(p.wspd) + ' kt' : 'calme'} · Dm ${p.dm}°E<br>AIRAC ${airacLabel().replace(/_/g, ' ')}</div></header>`;
   if (pts.length < 2) h += '<p class="empty-card">Trace au moins deux points dans l’onglet Carte pour générer le log.</p>';
   else {
     h += `<h2>Log de navigation</h2><div class="scroll"><table class="tbl log-tbl"><thead><tr>
-      <th>Branche</th><th>Alt</th><th>Rv</th><th>Rm</th><th>Cm</th><th>Dist</th><th>Vs</th><th>Tps</th><th>HE</th><th>HR</th><th>Carbu</th></tr></thead><tbody>`;
+      <th>Branche</th><th>Alt</th><th>Vent</th><th>Rv</th><th>Rm</th><th>Cm</th><th>Dist</th><th>Vs</th><th>Tps</th><th>HE</th><th>HR</th><th>Carbu</th></tr></thead><tbody>`;
     res.legs.forEach((lg, i) => {
       h += `<tr><td class="br"><b>${esc(lg.from.icao || lg.from.name)}</b> → <b>${esc(lg.to.icao || lg.to.name)}</b></td>
-        <td>${esc(pts[i + 1].alt || '')}</td><td>${deg3(lg.rv)}</td><td>${deg3(lg.rm)}</td><td class="hl">${deg3(lg.cm)}</td>
+        <td>${esc(pts[i + 1].alt || S.p.alt || 2500)}</td><td>${lg.wind ? deg3(lg.wind.dir) + '/' + lg.wind.spd : S.p.wspd ? deg3(p.wdir) + '/' + r0(p.wspd) : '—'}</td><td>${deg3(lg.rv)}</td><td>${deg3(lg.rm)}</td><td class="hl">${deg3(lg.cm)}</td>
         <td>${f1(lg.dist)}</td><td>${r0(lg.gs)}</td><td>${r0(lg.t)}'</td><td>${hhmmZ(lg.eta)}</td><td class="blank"></td><td>${f1(st.fuelL - st.fp.taxiL - lg.cumF)}</td></tr>`;
     });
-    h += `</tbody><tfoot><tr><td>Total</td><td></td><td></td><td></td><td></td><td>${f1(res.totD)}</td><td></td><td>${mins(res.totT)}</td><td></td><td></td><td></td></tr></tfoot></table></div>
+    h += `</tbody><tfoot><tr><td>Total</td><td></td><td></td><td></td><td></td><td></td><td>${f1(res.totD)}</td><td></td><td>${mins(res.totT)}</td><td></td><td></td><td></td></tr></tfoot></table></div>
       <p class="muted small">Carbu = litres restants estimés en fin de branche. HR = heure réelle, à remplir en vol.</p>`;
     // fréquences terrains
     const ads = [...new Set(pts.filter(x => x.icao).map(x => x.icao))].map(i => AD.byId[i]).filter(Boolean);
@@ -636,8 +844,19 @@ function renderDossier() {
     <tr class="tot"><td>Statut</td><td>${st.issues.length ? '✗ ' + esc(st.issues.join(' · ')) : '✓ Dans les limites'}</td></tr></table></div></div>`;
   // météo
   const ids = wxIds().filter(i => wxFor(i).metar || wxFor(i).rawTaf);
-  if (ids.length) h += '<h2>Météo</h2>' + (S.wxAt ? `<p class="muted small">Relevée à ${new Date(S.wxAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</p>` : '') +
-    ids.map(i => { const w = wxFor(i); return `<pre class="d-wx">${w.metar ? esc(w.metar.raw) : ''}${w.rawTaf ? '\n' + esc(w.rawTaf) : ''}</pre>`; }).join('');
+  if (ids.length || OM) {
+    const as = assess();
+    h += '<h2>Météo</h2>' + (S.wxAt ? `<p class="muted small">METAR/TAF relevés à ${new Date(S.wxAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</p>` : '');
+    if (as.items.length) h += '<ul class="reasons">' + as.items.map(i => `<li class="r-${i.lvl}">${esc(i.txt)}</li>`).join('') + '</ul>';
+    else if (as.lvl === 'good') h += '<p>Rien de bloquant relevé à l’heure de tes passages (TAF, METAR, modèle).</p>';
+    const sunRows = routeAds().filter(a => a.idx >= 0 && AD.byId[a.icao]).map(a => { const ad = AD.byId[a.icao], s2 = KF.sun(ad.la, ad.lo, a.eta || new Date()); return `<tr><td><b>${esc(a.icao)}</b> ${esc(a.role)}</td><td>${a.eta ? KFM.hm(a.eta) : '—'}</td><td>${KFM.hm(s2.rise)} / ${KFM.hm(s2.set)}</td><td>${KFM.hm(s2.nightStart)}</td></tr>`; }).join('');
+    if (sunRows) h += `<table class="tbl"><thead><tr><th>Terrain</th><th>Passage</th><th>Lever / coucher</th><th>Nuit aéro</th></tr></thead><tbody>${sunRows}</tbody></table>`;
+    h += ids.map(i => { const w = wxFor(i); return `<pre class="d-wx">${w.metar ? esc(w.metar.raw) : ''}${w.rawTaf ? '\n' + esc(w.rawTaf) : ''}</pre>`; }).join('');
+    const cols = aloftCols();
+    if (cols.length) h += '<h3 class="d-h3">Vents en altitude (modèle)</h3>' + KFM.aloftTable(cols);
+  }
+  const docs = store.get(WX_DOCS, []);
+  if (docs.length) h += '<h2 class="pb">Cartes météo jointes</h2>' + docs.map(d => `<figure class="d-doc"><img src="${d.data}" alt=""><figcaption>${esc(d.name)} · jointe le ${new Date(d.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</figcaption></figure>`).join('');
   if (S.notes) h += `<h2>Notes</h2><p class="d-notes">${esc(S.notes)}</p>`;
   h += `<p class="d-disc">Document généré par KeyFlight Prep, outil fait maison non officiel et non certifié. Ne remplace pas la préparation réglementaire. Le commandant de bord reste seul responsable.</p>`;
   $('#dossier').innerHTML = h;
@@ -720,7 +939,10 @@ function updateStatus() {
 
 function loadUI() {
   ['tas', 'wdir', 'wspd', 'dm', 'dep'].forEach(k => { $('#p-' + k).value = S.p[k] ?? ''; });
+  const fc = S.p.wmode === 'forecast';
+  $('#btn-wfc').classList.toggle('on', fc); $('#p-wdir').disabled = $('#p-wspd').disabled = fc;
   drawRoute(true); renderLog(); updateStatus(); route();
+  if (fc) scheduleWinds();
 }
 
 // =====================================================================
