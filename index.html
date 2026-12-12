@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>KeyFlight Prep</title>
+<meta name="description" content="Préparation de vol VFR : navigation, météo, masse et centrage, dossier de vol. Outil fait maison, non officiel.">
+<meta name="theme-color" content="#14171c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="css/app.css">
+<script>
+  // Thème appliqué avant le rendu pour éviter le flash
+  (function(){try{var t=localStorage.getItem('kf.theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}})();
+</script>
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="#carte" aria-label="KeyFlight Prep">
+    <svg viewBox="0 0 40 40" class="logo" aria-hidden="true"><circle cx="20" cy="20" r="19" class="logo-ring"/><g transform="translate(20 20) rotate(45) scale(1.15) translate(-11.5 -12)"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z" class="logo-plane"/></g></svg>
+    <span class="brand-txt"><b>KeyFlight</b> Prep</span>
+  </a>
+  <nav class="tabs" role="tablist">
+    <a href="#carte" class="tab" data-tab="carte"><span class="tab-ico">🗺</span><span class="tab-lbl">Carte</span><i class="dot" id="st-carte"></i></a>
+    <a href="#meteo" class="tab" data-tab="meteo"><span class="tab-ico">☁</span><span class="tab-lbl">Météo</span><i class="dot" id="st-meteo"></i></a>
+    <a href="#avion" class="tab" data-tab="avion"><span class="tab-ico">⚖</span><span class="tab-lbl">Avion</span><i class="dot" id="st-avion"></i></a>
+    <a href="#dossier" class="tab" data-tab="dossier"><span class="tab-ico">📄</span><span class="tab-lbl">Dossier</span></a>
+  </nav>
+  <div class="top-actions">
+    <div class="clock" aria-label="Heure"><span id="clk-loc">--:--</span><small>LOC</small><span id="clk-utc">--:--</span><small>UTC</small></div>
+    <button class="btn ghost" id="btn-navs" title="Mes navigations">📁<span class="hide-s"> Mes navs</span></button>
+    <button class="btn ghost icon" id="btn-theme" title="Changer de thème" aria-label="Changer de thème">◐</button>
+  </div>
+</header>
+
+<main>
+  <!-- ============ CARTE ============ -->
+  <section class="view" id="view-carte">
+    <div class="toolbar">
+      <div class="search">
+        <input id="ad-search" type="search" placeholder="Ajouter un terrain : LFPA, Beauvais…" autocomplete="off" aria-label="Rechercher un aérodrome">
+        <ul id="ad-results" class="results" hidden></ul>
+      </div>
+      <button class="btn toggle on" id="btn-draw" title="Toucher la carte pour poser un point tournant">✎ Tracer</button>
+      <label class="fld"><span>TAS</span><input id="p-tas" type="number" inputmode="numeric" min="40" max="250"><em>kt</em></label>
+      <label class="fld"><span>Vent</span><input id="p-wdir" type="number" inputmode="numeric" min="0" max="360" placeholder="dir"><em>°/</em><input id="p-wspd" type="number" inputmode="numeric" min="0" max="80" placeholder="kt"><em>kt</em></label>
+      <label class="fld" title="Déclinaison magnétique, positive vers l'Est. À vérifier sur la carte."><span>Dm</span><input id="p-dm" type="number" step="0.5" inputmode="decimal"><em>°E</em></label>
+      <label class="fld"><span>Départ</span><input id="p-dep" type="datetime-local"></label>
+      <select id="map-layer" class="sel" aria-label="Fond de carte">
+        <option value="plan">Plan IGN</option>
+        <option value="ortho">Satellite IGN</option>
+        <option value="topo">Topographique</option>
+        <option value="osm">OpenStreetMap</option>
+      </select>
+      <button class="btn ghost" id="btn-reverse" title="Inverser la route (retour)">⇄</button>
+      <button class="btn ghost danger" id="btn-clear" title="Effacer la route">🗑</button>
+    </div>
+
+    <div class="map-wrap">
+      <div id="map" aria-label="Carte de navigation"></div>
+      <div class="map-hint" id="map-hint">Cherche ton terrain de départ, ou touche la carte pour poser un point.</div>
+      <aside class="log" id="log">
+        <button class="log-handle" id="log-toggle" aria-label="Replier le log">▸</button>
+        <div class="log-head">
+          <h2>Log de navigation</h2>
+          <div class="log-sum" id="log-sum"></div>
+        </div>
+        <ol class="legs" id="legs"></ol>
+        <p class="note">Données terrains : OurAirports (communautaire). Vérifie toujours sur la VAC officielle.</p>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ============ METEO ============ -->
+  <section class="view" id="view-meteo" hidden>
+    <div class="page">
+      <div class="verdict" id="wx-verdict"></div>
+      <div class="row-actions">
+        <button class="btn primary" id="wx-refresh">↻ Actualiser les METAR / TAF</button>
+        <div class="search small">
+          <input id="wx-add" placeholder="Ajouter un terrain (OACI)" maxlength="4" autocomplete="off">
+        </div>
+        <span class="muted" id="wx-time"></span>
+      </div>
+      <div class="cards" id="wx-cards"></div>
+      <p class="disclaimer">Indicatif : croise toujours avec le briefing officiel (Aeroweb, SOFIA-Briefing). Données : NOAA Aviation Weather Center.</p>
+    </div>
+  </section>
+
+  <!-- ============ AVION ============ -->
+  <section class="view" id="view-avion" hidden>
+    <div class="page">
+      <div class="verdict" id="ac-verdict"></div>
+      <div class="ac-bar">
+        <select id="ac-select" class="sel big" aria-label="Avion"></select>
+        <button class="btn ghost" id="ac-edit">✎ Modifier</button>
+        <button class="btn ghost" id="ac-new">+ Ajouter un avion</button>
+      </div>
+      <p class="muted small" id="ac-source"></p>
+
+      <div class="grid2">
+        <div class="panel">
+          <h3>Chargement</h3>
+          <div class="load" id="ac-load"></div>
+          <div class="bigfig" id="ac-total"></div>
+        </div>
+        <div class="panel">
+          <h3>Centrage <small class="small">masse (kg) en fonction du CG (m)</small></h3>
+          <div class="fig" id="ac-chart"></div>
+          <div class="cg-stats" id="ac-cg"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Bilan carburant</h3>
+        <div class="fuel-grid">
+          <div class="fuel-set">
+            <label class="fld"><span>Conso</span><input id="f-conso" type="number" step="0.5" inputmode="decimal"><em>L/h</em></label>
+            <label class="fld"><span>Roulage</span><input id="f-taxi" type="number" inputmode="numeric"><em>min</em></label>
+            <label class="fld"><span>Intégration</span><input id="f-integ" type="number" inputmode="numeric"><em>min</em></label>
+            <label class="fld"><span>Dégagement</span><input id="f-alt" type="number" inputmode="numeric"><em>min</em></label>
+            <label class="fld"><span>Réserve</span><select id="f-res" class="sel"><option value="30">Jour 30 min</option><option value="45">Nuit 45 min</option></select></label>
+            <label class="fld"><span>Marge</span><input id="f-extra" type="number" inputmode="numeric"><em>min</em></label>
+          </div>
+          <table class="tbl" id="fuel-tbl"></table>
+        </div>
+        <div class="gauge" id="fuel-gauge"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ DOSSIER ============ -->
+  <section class="view" id="view-dossier" hidden>
+    <div class="page">
+      <div class="row-actions noprint">
+        <input id="nav-name" class="txt" placeholder="Nom de la nav (ex. LFPA → LFOB)" aria-label="Nom de la navigation">
+        <button class="btn primary" id="btn-save">💾 Enregistrer</button>
+        <button class="btn" id="btn-print">🖨 Imprimer / PDF</button>
+        <button class="btn ghost" id="btn-gpx">⤓ GPX</button>
+        <label class="btn ghost file">⤒ Importer GPX / nav<input type="file" id="file-import" accept=".gpx,.json,application/json,application/gpx+xml" hidden></label>
+      </div>
+      <label class="notes noprint"><span>Notes du pilote (apparaissent dans le dossier)</span><textarea id="nav-notes" rows="3" placeholder="Fréquences, points de report, consignes…"></textarea></label>
+      <div id="dossier" class="dossier"></div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot noprint">
+  ⚠ Outil fait maison, non officiel, non certifié — ne remplace pas la préparation réglementaire. Pilote seul responsable. <a href="#" id="lnk-disc">Lire l'avertissement</a>
+</footer>
+
+<!-- Modale générique -->
+<div class="modal" id="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <h2 id="modal-title"></h2>
+    <div id="modal-body"></div>
+    <div class="modal-actions" id="modal-actions"></div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="js/data.js"></script>
+<script src="js/calc.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

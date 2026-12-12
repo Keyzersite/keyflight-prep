@@ -1,0 +1,25 @@
+{
+  "name": "KeyFlight Prep",
+  "short_name": "KeyFlight",
+  "description": "Préparation de vol VFR — outil fait maison, non officiel",
+  "lang": "fr",
+  "start_url": "./#carte",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f1216",
+  "theme_color": "#14171c",
+  "icons": [
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
