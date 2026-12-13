@@ -170,10 +170,13 @@ const KFZ = (function () {
       const o = byG.get(x.z.g);
       if (!o || (x.inAlt && !o.inAlt) || (!!x.inAlt === !!o.inAlt && x.z.lo.v < o.z.lo.v && x.z.lo.ref === o.z.lo.ref)) byG.set(x.z.g, x);
     }
+    const onSia = map.getContainer().classList.contains('on-sia');
     for (const x of byG.values()) {
       const z = x.z, c = ZSTYLE[z.t] || '#555';
       const strong = z.t === 'P' || z.t === 'R' || z.t === 'D' || z.t === 'TRA';
-      const pl = L.polygon(DATA.polys[z.g], { color: c, weight: x.inAlt ? 3 : 1.6, opacity: .9, fillColor: c, fillOpacity: strong ? (x.inAlt ? .18 : .06) : .03, dashArray: z.t === 'CTR' ? null : (z.t === 'SIV' || z.t === 'RMZ' ? '6 4' : null), className: 'zpoly' });
+      // pas de voile coloré : la carte SIA dessine déjà les zones. Seules celles à ton altitude sont soulignées.
+      const hot = x.inAlt && (strong || needsClr(z));
+      const pl = L.polygon(DATA.polys[z.g], { color: c, weight: hot ? 3 : x.inAlt ? 2 : onSia ? 1 : 1.3, opacity: hot ? .95 : x.inAlt ? .75 : onSia ? .35 : .6, fillColor: c, fillOpacity: hot ? .07 : 0, dashArray: hot ? null : (z.t === 'SIV' || z.t === 'RMZ' || !x.inAlt ? '5 5' : null), className: 'zpoly' });
       pl.bindPopup(() => popupHtml(x.zi, x.d !== undefined ? x : null), { maxWidth: 340 });
       pl.bindTooltip(zname(z) + ' · ' + hTxt(z.lo) + ' / ' + hTxt(z.hi), { sticky: true, className: 'ztip' });
       layer.addLayer(pl);
@@ -251,6 +254,7 @@ const KFZ = (function () {
   });
   document.addEventListener('change', e => {
     if (e.target.id === 'zones-mode') { mode = e.target.value; try { localStorage.setItem('kf.zmode', mode); } catch (x) { /* */ } draw(); }
+    if (e.target.id === 'map-layer') setTimeout(draw, 30);
   });
 
   function refresh() {

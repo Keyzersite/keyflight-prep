@@ -48,6 +48,12 @@ const KFV = (function () {
   .kv-acc { font: 600 11px var(--mono); color: #c9d1da; }
   #btn-vol.on, #btn-vol { font-weight: 700; }
   @media (max-width: 600px) { .kv-top { grid-template-columns: repeat(3, minmax(0, 1fr)); } .kv-wpt { grid-column: 1 / -1; } .kv-c b { font-size: 17px; } }
+  #kv-send { position: fixed; inset: 0; z-index: 4000; background: rgb(10 12 16 / .96); display: grid; place-items: center; padding: 20px; color: #fff; }
+  .kv-send-box { text-align: center; max-width: 420px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+  .kv-send-box small { font: 700 13px var(--cond); letter-spacing: .06em; text-transform: uppercase; color: #9aa6b4; }
+  .kv-code { font: 700 clamp(48px, 14vw, 84px)/1 var(--mono); letter-spacing: .12em; color: #ffb36b; }
+  #kv-send .muted { color: #9aa6b4; }
+  .kv-nogps { margin-top: 10px; }
   @media print { #kfv { display: none; } }`;
   function injectCss() { if (document.getElementById('kfv-css')) return; const s = document.createElement('style'); s.id = 'kfv-css'; s.textContent = CSS; document.head.appendChild(s); }
 
@@ -72,17 +78,32 @@ const KFV = (function () {
       <li>Une tablette <b>sans puce GPS</b> (iPad Wi-Fi uniquement, par exemple) ne connaît pas sa position en vol.</li>
       <li>Autorise la localisation quand le navigateur la demande. L’écran reste allumé pendant le suivi : branche la tablette.</li>
       <li>Hors couverture réseau, la carte ne s’affiche que pour les zones déjà vues avant le vol : parcours ta route sur la carte au sol pour la mettre en mémoire.</li></ul>
-      ${hasGeo ? '' : '<p class="nt-err">Ce navigateur ne donne pas accès au GPS.</p>'}`;
+      ${hasGeo ? '' : '<p class="nt-err">Ce navigateur ne donne pas accès au GPS.</p>'}
+      <details class="gl kv-nogps"><summary>Ma tablette n’a pas de GPS</summary><div>
+        <p><b>Solution 1, la plus fiable : un récepteur GPS Bluetooth</b> (Garmin GLO 2, Bad Elf…). Une fois appairé, la tablette s’en sert comme de son propre GPS, et KeyFlight aussi, sans rien régler. Ça marche sans réseau.</p>
+        <p><b>Solution 2 : le GPS de ton téléphone.</b> Sur le téléphone, ouvre KeyFlight, touche « ✈ Vol » puis « Ce téléphone envoie sa position » : un code s’affiche. Sur la tablette, touche « Recevoir la position d’un téléphone » et tape ce code. Il faut que <b>les deux appareils aient Internet</b> (4G sur le téléphone, partage de connexion pour la tablette). En vol, la 4G coupe souvent au-dessus de 2 000 ft : la position se fige alors jusqu’au retour du réseau.</p>
+        <p class="muted small">La localisation « Google » d’une tablette Wi-Fi vient des bornes Wi-Fi et des antennes alentour : au sol ça marche, en vol il n’y en a plus, donc pas de position.</p>
+        <div class="row-actions"><input id="kv-code" class="txt" maxlength="6" placeholder="Code du téléphone (6 caractères)" autocapitalize="characters" style="text-transform:uppercase"></div>
+      </div></details>`;
     act.innerHTML = '';
-    const mk = (label, cls, fn) => { const b = document.createElement('button'); b.className = 'btn ' + cls; b.textContent = label; b.onclick = () => { box.hidden = true; fn && fn(); }; act.appendChild(b); };
-    mk('Annuler', '');
-    mk('Simulation au sol', '', () => start(true));
-    if (hasGeo) mk('Démarrer le suivi GPS', 'primary', () => start(false));
+    const mk = (label, cls, fn) => { const b = document.createElement('button'); b.className = 'btn ' + cls; b.textContent = label; b.onclick = () => { if (fn && fn() === false) return; box.hidden = true; }; act.appendChild(b); };
+    mk('Annuler', 'ghost');
+    mk('Simulation au sol', '', () => start('sim'));
+    if (hasGeo) mk('📱 Ce téléphone envoie sa position', '', () => sendStart());
+    mk('📡 Recevoir la position d’un téléphone', '', () => {
+      const d = body.querySelector('.kv-nogps'), inp = document.getElementById('kv-code');
+      const code = (inp.value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (code.length !== 6) { d.open = true; inp.focus(); app.toast('Tape le code à 6 caractères affiché sur le téléphone'); return false; }
+      start('relay', code);
+    });
+    if (hasGeo) mk('Démarrer le suivi GPS', 'primary', () => start('gps'));
     box.hidden = false;
   }
 
   // ---------- démarrage / arrêt ----------
-  function start(simulate) {
+  let relayCode = null, poll = null;
+  function start(mode, code) {
+    const simulate = mode === 'sim';
     const app = A(); if (!app || on) return;
     on = true; follow = true; k = 1; fix = null; prev = null; startAt = Date.now(); alertKey = '';
     try { const t = JSON.parse(localStorage.getItem('kf.trace') || 'null'); trace = t && t.at && Date.now() - t.at < 6 * 36e5 && !simulate ? t.pts : []; } catch (e) { trace = []; }
@@ -96,10 +117,12 @@ const KFV = (function () {
     vec = L.polyline([], { color: '#111', weight: 2, dashArray: '6 6' }).addTo(lay);
     plane = L.marker([app.S.pts[0].lat, app.S.pts[0].lon], { icon: planeIcon(0), interactive: false, zIndexOffset: 2000 }).addTo(lay);
     map.on('dragstart', onDrag);
-    buildHud(simulate);
+    buildHud(simulate ? 'SIMULATION ×4' : mode === 'relay' ? '📡 ' + code : '');
     keepAwake();
     try { const el = document.documentElement; if (el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen().catch(() => {}); } catch (e) { /* */ }
-    if (simulate) startSim(); else watch = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
+    if (simulate) startSim();
+    else if (mode === 'relay') startRelay(code);
+    else watch = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
     tick = setInterval(render, 1000);
     render();
   }
@@ -108,6 +131,7 @@ const KFV = (function () {
     on = false;
     if (watch !== null) navigator.geolocation.clearWatch(watch); watch = null;
     if (sim) clearInterval(sim); sim = null;
+    if (poll) clearInterval(poll); poll = null; relayCode = null;
     clearInterval(tick);
     const app = A(); if (app && app.map) { app.map.off('dragstart', onDrag); if (lay) app.map.removeLayer(lay); }
     lay = null;
@@ -127,7 +151,7 @@ const KFV = (function () {
   async function keepAwake() {
     try { if ('wakeLock' in navigator) { wake = await navigator.wakeLock.request('screen'); } } catch (e) { /* refusé : l'écran peut s'éteindre */ }
   }
-  document.addEventListener('visibilitychange', () => { if (on && document.visibilityState === 'visible') keepAwake(); });
+  document.addEventListener('visibilitychange', () => { if ((on || send) && document.visibilityState === 'visible') keepAwake(); });
 
   // ---------- GPS ----------
   function onPos(p) {
@@ -174,6 +198,56 @@ const KFV = (function () {
       accept({ lat: p.lat, lon: p.lon, alt: p.alt, spd: res.legs[i] ? gs : 0, hdg: lastPos ? KF.leg(lastPos, real).rv : L2.rv || null, acc: 8, t });
       lastPos = real;
     }, 1000);
+  }
+
+
+  // ---------- relais : position reçue d'un téléphone ----------
+  function startRelay(code) {
+    relayCode = code; let lastT = 0, fails = 0;
+    const get = async () => {
+      try {
+        const r = await fetch('api/pos/' + code, { cache: 'no-store' });
+        const j = await r.json(); fails = 0;
+        if (j.pos && j.pos.t !== lastT) { lastT = j.pos.t; accept(Object.assign({}, j.pos, { t: j.pos.t })); }
+      } catch (e) { if (++fails === 3) A().toast('Relais injoignable : la tablette n’a plus Internet ?'); }
+    };
+    get(); poll = setInterval(get, 2000);
+  }
+  // ---------- envoi : ce téléphone partage sa position ----------
+  let send = null;
+  function newCode() { const c = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let x = ''; const r = crypto.getRandomValues(new Uint8Array(6)); for (const v of r) x += c[v % c.length]; return x; }
+  function sendStart() {
+    if (send) return;
+    let code; try { code = localStorage.getItem('kf.poscode'); } catch (e) { /* */ }
+    if (!code || !/^[A-Z0-9]{6}$/.test(code)) { code = newCode(); try { localStorage.setItem('kf.poscode', code); } catch (e) { /* */ } }
+    const el = document.createElement('div'); el.id = 'kv-send';
+    el.innerHTML = `<div class="kv-send-box"><small>Code à taper sur la tablette</small><b class="kv-code">${code}</b>
+      <p id="kv-sst">Recherche du GPS…</p><p class="muted small">Laisse cet écran ouvert pendant le vol (l’écran reste allumé). Le téléphone doit avoir la 4G.</p>
+      <div class="row-actions"><button class="btn" id="kv-newcode">Nouveau code</button><button class="btn danger" id="kv-sstop">■ Arrêter l’envoi</button></div></div>`;
+    document.body.appendChild(el);
+    let lastSent = 0, n = 0, pending = null, busy = false;
+    const st = el.querySelector('#kv-sst');
+    const push = async () => {
+      if (!pending || busy) return; busy = true;
+      const p = pending; pending = null;
+      try { const r = await fetch('api/pos/' + send.code, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) }); if (!r.ok) throw new Error('HTTP ' + r.status); n++; lastSent = Date.now(); st.textContent = `Position envoyée · ${n} envoi${n > 1 ? 's' : ''} · précision ±${Math.round(p.acc || 0)} m`; }
+      catch (e) { st.textContent = 'Envoi impossible (' + e.message + ') : pas de réseau ? Nouvel essai…'; pending = pending || p; }
+      busy = false;
+    };
+    send = { code, el, w: navigator.geolocation.watchPosition(pos => {
+      const c = pos.coords;
+      pending = { lat: c.latitude, lon: c.longitude, alt: Number.isFinite(c.altitude) && c.altitude !== null ? c.altitude * 3.28084 : null, spd: Number.isFinite(c.speed) && c.speed !== null ? c.speed * 1.94384 : null, hdg: Number.isFinite(c.heading) && c.heading !== null ? c.heading : null, acc: c.accuracy, t: pos.timestamp || Date.now() };
+      if (!n) st.textContent = `GPS trouvé · précision ±${Math.round(c.accuracy)} m · envoi en cours…`;
+    }, e => { st.textContent = e.code === 1 ? 'Localisation refusée : autorise-la pour ce site.' : 'GPS indisponible pour l’instant…'; }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 }),
+      t: setInterval(push, 2000) };
+    keepAwake();
+    el.querySelector('#kv-sstop').onclick = sendStop;
+    el.querySelector('#kv-newcode').onclick = () => { const c2 = newCode(); try { localStorage.setItem('kf.poscode', c2); } catch (e) { /* */ } send.code = c2; el.querySelector('.kv-code').textContent = c2; };
+  }
+  function sendStop() {
+    if (!send) return;
+    navigator.geolocation.clearWatch(send.w); clearInterval(send.t); send.el.remove(); send = null;
+    if (wake && !on) { try { wake.release(); } catch (e) { /* */ } wake = null; }
   }
 
   // ---------- branche active ----------
@@ -231,11 +305,11 @@ const KFV = (function () {
     return L.divIcon({ className: 'kv-plane', iconSize: [40, 40], iconAnchor: [20, 20],
       html: `<svg viewBox="0 0 24 24" style="transform:rotate(${Math.round(h || 0)}deg)"><path d="M12 1.5c.9 0 1.5 1 1.5 2.2V9l8 4.6v2.1l-8-2.4v5.1l2.4 1.8v1.6L12 21l-3.9.8v-1.6l2.4-1.8v-5.1l-8 2.4v-2.1l8-4.6V3.7c0-1.2.6-2.2 1.5-2.2z" fill="#e2570f" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/></svg>` });
   }
-  function buildHud(simulate) {
+  function buildHud(tag) {
     const wrap = document.querySelector('.map-wrap'); if (!wrap) return;
     hud = document.createElement('div'); hud.id = 'kfv';
     hud.innerHTML = `<div><div class="kv-top" id="kv-top"></div><div id="kv-al"></div></div>
-      <div class="kv-bot">${simulate ? '<button disabled>SIMULATION ×4</button>' : ''}
+      <div class="kv-bot">${tag ? `<button disabled>${esc(tag)}</button>` : ''}
         <button data-v="prev" title="Point précédent">◀ Point</button><button data-v="next" title="Point suivant">Point ▶</button>
         <button data-v="follow" class="on" title="Recentrer sur l’avion">🎯 Suivre</button>
         <button data-v="direct" title="Direct vers l’aérodrome le plus proche">🛬 Terrain proche</button>
@@ -334,6 +408,6 @@ const KFV = (function () {
 
   function init() { injectCss(); addButton(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
-  return { start, stop, get on() { return on; }, gpx, zonesAt };
+  return { start, stop, sendStart, sendStop, get on() { return on; }, gpx, zonesAt };
 })();
 window.KFV = KFV;
