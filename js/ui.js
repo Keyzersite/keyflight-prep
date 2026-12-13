@@ -22,5 +22,13 @@
     mo.observe(tb, { childList: true });
     const v = document.getElementById('btn-vol'); if (v) v.classList.remove('tb-x');
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', toolbar); else toolbar();
+  // bandeau des espaces aériens : un toucher le masque jusqu'à la fermeture de l'onglet
+  function banner() {
+    try { if (sessionStorage.getItem('kf.zboff') === '1') document.body.classList.add('zb-off'); } catch (e) { /* */ }
+    const b = document.getElementById('zones-banner'); if (!b) return;
+    b.title = 'Toucher pour masquer ce bandeau';
+    b.addEventListener('click', () => { document.body.classList.add('zb-off'); try { sessionStorage.setItem('kf.zboff', '1'); } catch (e) { /* */ } setTimeout(() => window.KFAPP && KFAPP.map && KFAPP.map.invalidateSize(), 60); });
+  }
+  const go = () => { toolbar(); banner(); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
 })();
