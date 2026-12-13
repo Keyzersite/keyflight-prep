@@ -33,8 +33,19 @@
 .mm-ex { padding: 9px 12px; border-radius: 10px; background: color-mix(in srgb, var(--info) 9%, var(--surf2)); font-size: 14px; line-height: 1.5; }
 .mm-ex b:first-child { display: inline-block; margin-right: 6px; padding: 1px 8px; border-radius: 999px; background: var(--info); color: #fff; font-size: 11px; text-transform: uppercase; letter-spacing: .4px; }
 .mm-w { padding: 9px 12px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 12%, var(--surf2)); font-size: 14px; line-height: 1.5; }
-.mm-t { font-size: 14px; }
-.mm-t th:empty { display: none; }
+.mm-tw { overflow-x: auto; margin: 0 -2px; }
+.mm-t { width: 100%; }
+.mm-t th, .mm-t td { text-align: left !important; vertical-align: top; white-space: normal !important; font-family: inherit !important; font-size: 14px !important; line-height: 1.45; padding: 8px 10px; }
+.mm-t th { font: 600 13px inherit !important; color: var(--muted); }
+.mm-t td:first-child { min-width: 7.5em; color: var(--ink); }
+.mm-t td:first-child b { color: var(--acc); }
+.mm-t.num th, .mm-t.num td { text-align: center !important; }
+.mm-t.num th:first-child, .mm-t.num td:first-child { text-align: left !important; }
+.mm-t.num td { font-family: var(--mono) !important; }
+.mm-t.num td:first-child { font-family: inherit !important; }
+.mm-t.grid thead { display: none; }
+.mm-t.grid td { font-family: var(--mono) !important; min-width: 0; }
+.mm-club { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--acc); background: color-mix(in srgb, var(--acc) 10%, var(--surf2)); font-size: 15px; line-height: 1.5; }
 .mm-go { align-self: flex-start; font-weight: 600; color: var(--acc); text-decoration: none; font-size: 14px; }
 .mm-go:hover { text-decoration: underline; }
 .mm-calc { border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: var(--surf2); }
@@ -47,6 +58,7 @@
 .mm-chk em { margin-left: auto; font-style: normal; font-family: var(--mono); color: var(--muted); }
 .mm-res { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
 .mm-res > div { display: flex; flex-direction: column; padding: 8px 10px; border-radius: 10px; background: var(--surf); border: 1px solid var(--line); }
+.mm-res.wide { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
 .mm-res small { font-size: 12px; color: var(--muted); }
 .mm-res b { font: 700 22px var(--mono); }
 .mm-res em { font-style: normal; font-size: 12px; color: var(--muted); }
@@ -94,7 +106,7 @@
   const F = s => `<div class="mm-f">${s}</div>`;
   const EX = s => `<div class="mm-ex"><b>Exemple</b> ${s}</div>`;
   const W = s => `<div class="mm-w">⚠ ${s}</div>`;
-  const T = (head, rows) => `<table class="tbl mm-t"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const T = (head, rows, cls) => `<div class="mm-tw"><table class="tbl mm-t${cls ? ' ' + cls : ''}"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   const GO = (hash, label) => `<a class="mm-go" href="#${hash}">→ ${label}</a>`;
 
   // ---------- contenu ----------
@@ -142,7 +154,7 @@
         <p>La dérive dépend de <b>trois choses</b> : la force du vent, sa direction par rapport à ta route, et ta vitesse propre (Vp = TAS).</p>
         ${F('Fb = 60 / Vp &nbsp;&nbsp;(min par NM)<br>Xmax = Vw × Fb &nbsp;&nbsp;(degrés)<br>α = direction du vent − Rm &nbsp;&nbsp;(angle au vent)<br>X = Xmax × sin α')}
         <p><b>Sinus de tête, méthode de la pendule</b> : α en degrés = des minutes sur une horloge.</p>
-        ${T(['α', '10°', '20°', '30°', '40°', '45°', '50°', '60° et +'], [['sin ≈', '1/6', '1/3', '1/2', '2/3', '0,7', '5/6', '1']])}
+        ${T(['α', '10°', '20°', '30°', '40°', '45°', '50°', '60° et +'], [['sin ≈', '1/6', '1/3', '1/2', '2/3', '0,7', '5/6', '1']], 'num')}
         <p><b>Sens</b> : on corrige <b>du côté d’où vient le vent</b>. Vent de droite → Cm = Rm + X. Vent de gauche → Cm = Rm − X.</p>
         ${EX(`Vp 110 kt, Rm 290°, vent 250°/15 kt. Fb = 0,55 · Xmax = 15 × 0,55 ≈ 8° · α = 250 − 290 = −40° (vent de gauche) · X ≈ 8 × 2/3 ≈ 5° → <b>Cm = 285°</b>.`)}
         <div class="mm-calc" data-calc="tri"><h4>Calculateur</h4><div class="mm-in">
@@ -152,7 +164,7 @@
         ${F('Tsv = D × Fb = D × 60 / Vp<br>Ve = Vw × cos α &nbsp;&nbsp;(vent effectif : + de face, − arrière)<br>Vs = Vp − Ve<br>Tc = D × 60 / Vs')}
         <p><b>Tsv</b> : le temps si l’air était calme. Il sert à vérifier vite et à estimer le carburant mini. <b>Tc</b> : le temps avec le vent de la branche, celui qui sert pour les heures estimées.</p>
         <p>Cosinus de tête : <b>cos α = sin (90° − α)</b>. α 30° → 0,9 · 45° → 0,7 · 60° → 0,5 · 90° → 0 (plein travers : pas d’effet sur Vs, que de la dérive).</p>
-        ${T(['Vp', '80 kt', '90 kt', '100 kt', '110 kt', '120 kt'], [['Fb (min/NM)', '0,75', '0,67', '0,6', '0,55', '0,5'], ['NM / min', '1,33', '1,5', '1,67', '1,83', '2']])}
+        ${T(['Vp', '80 kt', '90 kt', '100 kt', '110 kt', '120 kt'], [['Fb (min/NM)', '0,75', '0,67', '0,6', '0,55', '0,5'], ['NM / min', '1,33', '1,5', '1,67', '1,83', '2']], 'num')}
         ${EX('D 26,8 NM, Vp 110 kt, vent 250°/15 kt, Rm 290° (α = 40°). Tsv = 26,8 × 0,55 ≈ 15 min. Ve = 15 × cos 40 ≈ 11,5 kt de face → Vs ≈ 98 kt → <b>Tc = 26,8 × 60 / 98 ≈ 16 min</b>.')}
         <p>Raccourci : <b>Tc ≈ Tsv × Vp / Vs</b>.</p>` },
       { id: 'recal', t: 'Règle du 1/60 et recalage', kw: 'regle 1 60 un soixante ecart recalage correction cap rejoindre route erreur', calc: 'r60', b: () => `
@@ -164,7 +176,7 @@
           ${inp('dp', 'Parcouru', 12, 'NM')}${inp('e', 'Écart latéral', 1.5, 'NM')}${inp('dr', 'Restant', 15, 'NM')}
         </div><div class="mm-out"></div></div>` },
       { id: 'carte', t: 'Mesurer sur la carte', kw: 'echelle carte distance 500000 250000 doigt cm km nm', b: c => `
-        ${T(['Échelle', '1 cm =', '1 NM ='], [['1/500 000', '5 km ≈ 2,7 NM', '3,7 mm'], ['1/250 000', '2,5 km ≈ 1,35 NM', '7,4 mm']])}
+        ${T(['Échelle', '1 cm =', '1 NM ='], [['1/500 000', '5 km ≈ 2,7 NM', '3,7 mm'], ['1/250 000', '2,5 km ≈ 1,35 NM', '7,4 mm']], 'num')}
         <p><b>Doigts</b> (1/500 000) : 1 doigt ≈ 5 NM. À ${Math.round(c.tas)} kt, 5 NM = ${f1(5 * 60 / c.tas)} min.</p>
         <p>Mesure toujours la route sur un <b>méridien</b> au milieu de la branche (la convergence change l’angle aux bouts sur les longues branches).</p>` },
       { id: 'desc', t: 'Descente et montée', kw: 'descente montee vario taux pente 3 degres debut de descente top of descent distance temps', calc: 'desc', b: () => `
@@ -282,12 +294,13 @@
     ] },
 
     { id: 'fuel', ico: '⛽', t: 'Carburant', cards: [
-      { id: 'bilan', t: 'Bilan carburant', kw: 'carburant bilan reserve finale 30 min 45 min degagement roulage integration consommation litres kg avgas', calc: 'fuel', b: c => `
+      { id: 'bilan', t: 'Bilan carburant', kw: 'carburant bilan reserve finale club regle 30 min 45 min degagement roulage integration consommation litres kg avgas', calc: 'fuel', b: c => `
         ${F('Carburant mini = roulage + étape + intégration + dégagement + réserve finale (+ marge)<br>Litres = minutes × conso / 60 · kg = litres × 0,72 (AVGAS)')}
-        ${T(['Réserve finale (avion, VFR)', 'Durée'], [['De jour', '30 min'], ['De nuit', '45 min'], ['Vol local de jour, en vue du terrain', '10 min']])}
-        ${W('Ton club peut imposer plus. Vérifie le carburant <b>visuellement</b> avant le vol (jauge + pige).')}
+        <div class="mm-club">🛩 <b>Règle du club : il doit rester 45 min de carburant au retour, moteur coupé.</b> À ${c.conso} L/h, ça fait <b>${Math.ceil(45 * c.conso / 60)} L</b> dans le réservoir au parking. C’est la réserve utilisée par défaut dans tes navs (onglet Avion).</div>
+        ${T(['Réserve finale réglementaire (avion, VFR)', 'Durée'], [['De jour', '30 min'], ['De nuit', '45 min'], ['Vol local de jour, en vue du terrain', '10 min']])}
+        ${W('La règle du club est plus stricte que le minimum légal de jour : c’est elle qui s’applique. Vérifie le carburant <b>visuellement</b> avant le vol (jauge + pige).')}
         <div class="mm-calc" data-calc="fuel"><h4>Calculateur</h4><div class="mm-in">
-          ${inp('conso', 'Conso', c.conso, 'L/h')}${inp('taxi', 'Roulage', 10, 'min')}${inp('trip', 'Étape', 30, 'min')}${inp('integ', 'Intégration', 10, 'min')}${inp('alt', 'Dégagement', 20, 'min')}${inp('res', 'Réserve', 30, 'min')}${inp('marg', 'Marge', 0, 'min')}
+          ${inp('conso', 'Conso', c.conso, 'L/h')}${inp('taxi', 'Roulage', 10, 'min')}${inp('trip', 'Étape', 30, 'min')}${inp('integ', 'Intégration', 10, 'min')}${inp('alt', 'Dégagement', 20, 'min')}${inp('res', 'Réserve (club)', 45, 'min')}${inp('marg', 'Marge', 0, 'min')}
         </div><div class="mm-out"></div></div>
         ${GO('avion', 'Onglet Avion (bilan de ta nav)')}` }
     ] },
@@ -331,7 +344,7 @@
 
     { id: 'conv', ico: '🔁', t: 'Conversions', cards: [
       { id: 'conv', t: 'Unités', kw: 'conversion nm km ft m kt kmh litres kg gallon hpa inhg fahrenheit celsius', calc: 'conv', b: () => `
-        ${T(['', '', ''], [['1 NM = 1,852 km', '1 ft = 0,3048 m', '1 kt = 1,852 km/h'], ['1 L AVGAS ≈ 0,72 kg', '1 US gal = 3,785 L', '1 inHg = 33,86 hPa'], ['1 m/s ≈ 2 kt', '100 ft/min ≈ 0,5 m/s', '°F = °C × 9/5 + 32']])}
+        ${T(['', '', ''], [['1 NM = 1,852 km', '1 ft = 0,3048 m', '1 kt = 1,852 km/h'], ['1 L AVGAS ≈ 0,72 kg', '1 US gal = 3,785 L', '1 inHg = 33,86 hPa'], ['1 m/s ≈ 2 kt', '100 ft/min ≈ 0,5 m/s', '°F = °C × 9/5 + 32']], 'grid')}
         <div class="mm-calc" data-calc="conv"><h4>Convertir</h4><div class="mm-in">${inp('v', 'Valeur', 100, '')}</div><div class="mm-out"></div></div>` }
     ] }
   ];
@@ -398,7 +411,7 @@
     fuel(v) {
       const min = v.taxi + v.trip + v.integ + v.alt + v.res + v.marg, l = min * v.conso / 60;
       return `<div class="mm-res"><div><small>Total</small><b>${f0(min)} min</b></div><div class="hi"><small>Carburant mini</small><b>${f0(Math.ceil(l))} L</b><em>${f0(l * .72)} kg</em></div>
-        <div><small>Dont réserve</small><b>${f0(v.res * v.conso / 60)} L</b></div></div>`;
+        <div><small>Au parking (réserve)</small><b>${f0(Math.ceil(v.res * v.conso / 60))} L</b><em>moteur coupé</em></div></div>`;
     },
     mc(v) {
       const a = ctx().ac; if (!a) return '';
@@ -408,8 +421,8 @@
       const lm = tot - (v.burn || 0) * dens, lmom = mom - (v.burn || 0) * dens * a.fuel.arm, lcg = lmom / lm;
       const inEnv = (x, y) => { const P = a.envelope; let ins = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [xi, yi] = P[i], [xj, yj] = P[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) ins = !ins; } return ins; };
       const okTo = tot <= a.mtow && inEnv(cg, tot), okLd = inEnv(lcg, lm);
-      return T(['Poste', 'Masse (kg)', 'Bras (m)', 'Moment (m.kg)'], rows.map(r => [r[0], f1(r[1]), r[2].toFixed(3).replace('.', ','), f1(r[1] * r[2])]).concat([['<b>Total décollage</b>', `<b>${f1(tot)}</b>`, `<b>CG ${cg.toFixed(3).replace('.', ',')}</b>`, `<b>${f1(mom)}</b>`]]))
-        + `<div class="mm-res"><div class="hi ${okTo ? '' : 'bad'}"><small>Décollage</small><b>${f0(tot)} kg · ${cg.toFixed(3).replace('.', ',')} m</b><em>${okTo ? 'dans l’enveloppe' : tot > a.mtow ? 'masse max dépassée (' + a.mtow + ' kg)' : 'hors enveloppe'}</em></div>
+      return T(['Poste', 'Masse (kg)', 'Bras (m)', 'Moment (m.kg)'], rows.map(r => [r[0], f1(r[1]), r[2].toFixed(3).replace('.', ','), f1(r[1] * r[2])]).concat([['<b>Total décollage</b>', `<b>${f1(tot)}</b>`, `<b>CG ${cg.toFixed(3).replace('.', ',')}</b>`, `<b>${f1(mom)}</b>`]]), 'num')
+        + `<div class="mm-res wide"><div class="hi ${okTo ? '' : 'bad'}"><small>Décollage</small><b>${f0(tot)} kg · ${cg.toFixed(3).replace('.', ',')} m</b><em>${okTo ? 'dans l’enveloppe' : tot > a.mtow ? 'masse max dépassée (' + a.mtow + ' kg)' : 'hors enveloppe'}</em></div>
         <div class="hi ${okLd ? '' : 'bad'}"><small>Atterrissage</small><b>${f0(lm)} kg · ${lcg.toFixed(3).replace('.', ',')} m</b><em>${okLd ? 'dans l’enveloppe' : 'hors enveloppe'}</em></div></div>`;
     },
     conv(v) {
@@ -482,6 +495,24 @@
   document.addEventListener('kf:route', () => { if (!location.hash.startsWith('#memo')) built = false; });
   window.addEventListener('hashchange', () => setTimeout(route, 0));
 
+  // ---------- règle du club : 45 min de carburant au retour, moteur coupé ----------
+  const CLUB_RES = 45;
+  function clubReserve() {
+    const app = A(); if (!app) return;
+    let user = false; try { user = localStorage.getItem('kf.resUser') === '1'; } catch (e) { /* */ }
+    const sel = document.getElementById('f-res');
+    if (sel) {
+      sel.querySelectorAll('option').forEach(o => { if (o.value === '30') o.textContent = '30 min (minimum légal jour)'; if (o.value === '45') o.textContent = '45 min (règle du club)'; });
+      if (!sel.dataset.club) { sel.dataset.club = '1'; sel.addEventListener('change', () => { try { localStorage.setItem('kf.resUser', sel.value === String(CLUB_RES) ? '0' : '1'); } catch (e) { /* */ } }); }
+    }
+    if (user || num(app.S.fuel.res) === CLUB_RES) return;
+    app.S.fuel.res = CLUB_RES; app.save();
+    if (sel) sel.value = String(CLUB_RES);
+    try { app.updateStatus(); } catch (e) { /* */ }
+  }
+  document.addEventListener('kf:route', clubReserve);
+  window.addEventListener('hashchange', () => setTimeout(clubReserve, 0));
+
   function init() {
     if (!document.getElementById('kf-memo-css')) { const st = document.createElement('style'); st.id = 'kf-memo-css'; st.textContent = CSS; document.head.appendChild(st); }
     if (!document.getElementById('view-memo')) {
@@ -493,7 +524,7 @@
       const nav = document.querySelector('.tabs');
       nav && nav.insertAdjacentHTML('beforeend', '<a href="#memo" class="tab" data-tab="memo"><span class="tab-ico">📘</span><span class="tab-lbl">Mémo</span></a>');
     }
-    setTimeout(route, 450);
+    setTimeout(() => { clubReserve(); route(); }, 450);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
   window.KFMEMO = { render };
