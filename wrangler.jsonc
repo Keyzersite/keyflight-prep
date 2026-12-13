@@ -6,6 +6,9 @@
   "compatibility_date": "2026-11-01",
   // Génère data/aerodromes.json avant chaque déploiement
   "build": { "command": "node scripts/build-data.mjs" },
+  // relais de position téléphone -> tablette
+  "durable_objects": { "bindings": [{ "name": "POS", "class_name": "PosRelay" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PosRelay"] }],
   "assets": {
     "directory": ".",
     "binding": "ASSETS"
