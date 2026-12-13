@@ -249,7 +249,19 @@ const KFP = (function () {
   function compute() {
     const A = window.KFAPP; if (!A) return null;
     const st = A.mbState();
-    const evs = A.routeAds().filter(r => r.idx >= 0).map(r => evalAd(A, r, st)).filter(Boolean);
+    const pts = A.S.pts, rs = A.routeAds().filter(r => r.idx >= 0 && A.AD.byId[r.icao]);
+    // départ ou arrivée posés sur la carte (ou déplacés) : on prend l'aérodrome le plus proche, à moins de 2 NM
+    if (pts.length > 1) {
+      const res = KF.computeLog(pts, A.params()), dep = A.params().dep;
+      [0, pts.length - 1].forEach(i => {
+        if (rs.some(r => r.idx === i)) return;
+        const p = pts[i]; let best = null;
+        for (const a of A.AD.list) { const d = KF.leg({ lat: p.lat, lon: p.lon }, { lat: a.la, lon: a.lo }).dist; if (d <= 2 && (!best || d < best.d)) best = { a, d }; }
+        if (best) rs.push({ icao: best.a.i, idx: i, eta: i === 0 ? dep : res.legs[i - 1] && res.legs[i - 1].eta, role: (i === 0 ? 'Départ' : 'Arrivée') + ' (point le plus proche)', s: '' });
+      });
+      rs.sort((a, b) => a.idx - b.idx);
+    }
+    const evs = rs.map(r => evalAd(A, r, st)).filter(Boolean);
     return { A, st, evs };
   }
   function status() {
@@ -268,7 +280,11 @@ const KFP = (function () {
     const c = compute(); if (!c) { box.innerHTML = '<div class="empty-card">Chargement…</div>'; return; }
     const { A, evs } = c, P = settings(A);
     fetchNeighbors(A);
-    if (!evs.length) { box.innerHTML = '<div class="empty-card">Trace ta route avec un terrain de départ et d’arrivée : les performances de décollage et d’atterrissage s’afficheront ici, piste par piste.</div>'; return; }
+    if (!evs.length) {
+      const pts = A.S.pts, d = p => p ? esc(p.icao || p.name || 'point') + (p.icao ? (A.AD.byId[p.icao] ? '' : ' (absent de la base des terrains)') : ' (point posé sur la carte, pas un aérodrome)') : '—';
+      box.innerHTML = `<div class="empty-card">Il faut un aérodrome au départ et à l’arrivée pour calculer les performances.<br><small>Ta route : départ ${d(pts[0])} · arrivée ${pts.length > 1 ? d(pts[pts.length - 1]) : '—'} (${pts.length} point${pts.length > 1 ? 's' : ''}).<br>Dans l’onglet Carte, cherche le terrain (ex. LFPA) et ajoute-le, ou touche le terrain sur la carte puis « Ajouter à la route ».</small></div>`;
+      return;
+    }
     const lv = status();
     const issues = evs.filter(e => e.best && e.best.ok !== 'ok').map(e => `${e.ad.i} piste ${e.best.id} : ${e.best.ok === 'ko' ? 'distance nécessaire supérieure à la piste' : e.best.head < -0.5 ? 'vent arrière' : e.best.gustX > num(A.ac().xwind, 15) ? 'vent de travers au-delà de la limite' : 'marge inférieure à 15 %'}`);
     box.innerHTML = `<div class="vd ${lv === 'ok' ? 'go' : lv === 'warn' ? 'warn' : 'nogo'}"><b>${lv === 'ok' ? 'GO' : lv === 'warn' ? 'ATTENTION' : 'NO GO'}</b><div><strong>${lv === 'ok' ? 'Performances OK sur la meilleure piste de chaque terrain' : 'Performances à vérifier'}</strong><small>${esc(issues.join(' · ') || 'Abaques du manuel HR 200/120 B, corrigés du vent, de la surface et de la pente, avec facteurs de sécurité.')}</small></div></div>
