@@ -29,6 +29,8 @@
     b.title = 'Toucher pour masquer ce bandeau';
     b.addEventListener('click', () => { document.body.classList.add('zb-off'); try { sessionStorage.setItem('kf.zboff', '1'); } catch (e) { /* */ } setTimeout(() => window.KFAPP && KFAPP.map && KFAPP.map.invalidateSize(), 60); });
   }
-  const go = () => { toolbar(); banner(); };
+  // attribution de la carte : sans le préfixe « Leaflet » et son drapeau (la source SIA reste citée, la licence l'exige)
+  function attrib(n) { const m = window.KFAPP && KFAPP.map; if (m && m.attributionControl) m.attributionControl.setPrefix(false); else if ((n || 0) < 20) setTimeout(() => attrib((n || 0) + 1), 250); }
+  const go = () => { toolbar(); banner(); attrib(); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
 })();
