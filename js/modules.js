@@ -1,0 +1,6 @@
+/* KeyFlight Prep — chargeur des modules ajoutés (bloc-notes de vol, quiz…).
+   Pour ajouter un module : l'ajouter à cette liste (et au cache de sw.js). */
+'use strict';
+['js/notes.js', 'js/quiz.js'].forEach(src => {
+  const s = document.createElement('script'); s.src = src; s.async = false; document.head.appendChild(s);
+});
