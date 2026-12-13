@@ -105,3 +105,7 @@ body.zb-off .zbanner:not(.ko) { display: none !important; }
   .zbanner { padding-top: 5px; padding-bottom: 5px; font-size: 13px; }
 }
 @media (min-width: 901px) { .map-hint { left: calc(50% - 195px); max-width: calc(100% - 470px); font-size: 14px; padding: 8px 14px; } }
+/* log replié : il glisse hors de la carte sans élargir la page (sinon le navigateur de la tablette dézoome tout) */
+.map-wrap { overflow: hidden; }
+html { overflow-x: hidden; }
+@media (min-width: 901px) { .map-wrap:has(.log.closed) .map-hint { left: 50%; max-width: calc(100% - 120px); } }
