@@ -68,10 +68,13 @@ const toFt = (v, ref) => { if (ref === 'SFC') return { v: 0, ref: 'SFC' }; if (r
 const ftAbs = h => h.ref === 'FL' ? h.v * 100 : h.v; // approximation ft (QNH ~ 1013)
 
 export function buildSia() {
-  if (!existsSync(DIR)) { console.log('donnees-sia/ absent : espaces aériens non générés'); return false; }
-  const zips = readdirSync(DIR).filter(f => /\.zip$/i.test(f)).sort();
-  if (!zips.length) { console.log('Aucun zip SIA dans donnees-sia/'); return false; }
-  const file = join(DIR, zips[zips.length - 1]);
+  // le zip peut être dans donnees-sia/ ou directement à la racine du dépôt (plus simple à envoyer depuis une tablette)
+  const found = [];
+  if (existsSync(DIR)) readdirSync(DIR).filter(f => /\.zip$/i.test(f)).forEach(f => found.push({ f, p: join(DIR, f) }));
+  readdirSync('.').filter(f => /^export_xml.*\.zip$/i.test(f)).forEach(f => found.push({ f, p: f }));
+  if (!found.length) { console.log('Aucun zip SIA (donnees-sia/ ou racine) : espaces aériens non générés'); return false; }
+  found.sort((a, b) => a.f.localeCompare(b.f));
+  const zips = found.map(z => z.f), file = found[found.length - 1].p;
   const ent = unzipEntry(readFileSync(file), n => /^XML_SIA.*\.xml$/i.test(n.split('/').pop()));
   if (!ent) throw new Error('XML_SIA introuvable dans ' + file);
   const x = ent.data.toString('latin1');
