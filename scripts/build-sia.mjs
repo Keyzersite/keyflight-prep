@@ -2,6 +2,7 @@
 //   data/espaces.json : espaces aériens utiles au VFR (P, R, D, CTR, TMA, CTA, SIV, RMZ/TMZ, parachutage…)
 //   data/pistes-sia.json : pistes officielles (longueur, revêtement, LDA, pente)
 //   data/sia-meta.json : date d'entrée en vigueur et fin du cycle AIRAC
+//   data/frequences.json, data/vfr.json : fréquences officielles des terrains, points de report VFR
 // Sans dépendance : lecture du zip avec zlib, analyse XML par expressions régulières (format SIA stable, « non évolutif »).
 import { readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
@@ -96,6 +97,21 @@ export function buildSia() {
     pts = simplify(pts, 0.0009).map(p => [Math.round(p[0] * 1e4) / 1e4, Math.round(p[1] * 1e4) / 1e4]);
     parties[m[1]] = { e: esp[1], p: tag(m[2], 'NomPartie'), u: tag(m[2], 'NomUsuel'), poly: pts };
   }
+  // services et fréquences (rattachés à un espace ou à un aérodrome)
+  const svc = {};
+  for (const m of x.matchAll(/<Service pk="(\d+)" lk="([^"]*)">\s*<(Espace|Ad) pk="(\d+)"/g)) {
+    const name = (m[2].match(/\[([^\]]*)\]$/) || [])[1] || '';
+    svc[m[1]] = { name: name.replace(/\s+\.$/, ''), kind: m[3], ref: m[4] };
+  }
+  const fqE = {}, fqA = {};
+  for (const m of x.matchAll(/<Frequence pk="\d+" lk="\[LF\][^"]*">\s*<Service pk="(\d+)"[^>]*\/>\s*<Frequence>([^<]+)<\/Frequence>([\s\S]*?)<\/Frequence>/g)) {
+    const sv = svc[m[1]]; if (!sv) continue;
+    const rest = m[3], f = m[2].trim();
+    const e = [sv.name, f]; const hc = tag(rest, 'HorCode'); if (hc && hc !== 'H24') e.push(hc);
+    const tgt = sv.kind === 'Espace' ? fqE : fqA;
+    (tgt[sv.ref] = tgt[sv.ref] || []);
+    if (!tgt[sv.ref].some(y => y[0] === e[0] && y[1] === e[1])) tgt[sv.ref].push(e);
+  }
   const out = [], polys = [], polyIdx = {};
   for (const m of x.matchAll(/<Volume pk="(\d+)" lk="\[LF\][^"]*">([\s\S]*?)<\/Volume>/g)) {
     const pa = m[2].match(/<Partie pk="(\d+)"/); const P = pa && parties[pa[1]]; if (!P) continue;
@@ -112,6 +128,7 @@ export function buildSia() {
     const act = clean(tag(m[2], 'Activite')); if (act) z.act = act.split('\\\\')[0].trim();
     const rmk = clean(tag(m[2], 'Remarque')); if (rmk) z.rmk = rmk;
     if (tag(m[2], 'Rtba')) z.rtba = 1;
+    if (fqE[P.e]) z.fr = fqE[P.e].slice(0, 4);
     out.push(z);
   }
 
@@ -136,13 +153,27 @@ export function buildSia() {
     obst.push([Math.round(la * 1e4) / 1e4, Math.round(lo * 1e4) / 1e4, h, +tag(m[1], 'AglFt') || 0, ty, /nuit/i.test(tag(m[1], 'Balisage') || '') ? 1 : 0, tag(m[1], 'NumeroNom') || '']);
   }
 
+  // fréquences officielles des aérodromes
+  const adFreq = {};
+  for (const [pk, a] of Object.entries(ads)) if (fqA[pk]) adFreq[a.icao] = fqA[pk];
+  // points de report VFR
+  const vfr = [];
+  for (const m of x.matchAll(/<NavFix pk="\d+" lk="\[LF\][^"]*">([\s\S]*?)<\/NavFix>/g)) {
+    if (tag(m[1], 'NavType') !== 'VFR') continue;
+    const la = +tag(m[1], 'Latitude'), lo = +tag(m[1], 'Longitude');
+    if (!Number.isFinite(la) || !Number.isFinite(lo)) continue;
+    vfr.push([tag(m[1], 'Ident') || '', Math.round(la * 1e5) / 1e5, Math.round(lo * 1e5) / 1e5, (tag(m[1], 'Description') || '').replace(/^VRP-/, '')]);
+  }
+
   if (!existsSync(OUT)) mkdirSync(OUT);
+  writeFileSync(join(OUT, 'frequences.json'), JSON.stringify(adFreq));
+  writeFileSync(join(OUT, 'vfr.json'), JSON.stringify(vfr));
   writeFileSync(join(OUT, 'obstacles.json'), JSON.stringify(obst));
   writeFileSync(join(OUT, 'espaces.json'), JSON.stringify({ eff, polys, z: out }));
   writeFileSync(join(OUT, 'pistes-sia.json'), JSON.stringify(rwys));
   const end = eff ? new Date(Date.parse(eff + 'T00:00:00Z') + 28 * 864e5).toISOString().slice(0, 10) : null;
   writeFileSync(join(OUT, 'sia-meta.json'), JSON.stringify({ source: zips[zips.length - 1], eff, end, built: new Date().toISOString(), zones: out.length, polys: polys.length }));
-  console.log(`SIA ${eff} : ${out.length} volumes, ${polys.length} contours, ${Object.keys(rwys).length} terrains avec pistes, ${obst.length} obstacles`);
+  console.log(`SIA ${eff} : ${out.length} volumes, ${polys.length} contours, ${Object.keys(rwys).length} terrains avec pistes, ${obst.length} obstacles, ${vfr.length} points VFR, ${Object.keys(adFreq).length} terrains avec fréquences`);
   return true;
 }
 
