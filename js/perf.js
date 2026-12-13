@@ -259,7 +259,13 @@ const KFP = (function () {
   }
   function render() {
     const box = document.getElementById('perfs'); if (!box) return;
-    const c = compute(); if (!c) return;
+    try { renderIn(box); } catch (e) {
+      console.error(e);
+      box.innerHTML = `<div class="vd nogo"><b>ERREUR</b><div><strong>Les performances n’ont pas pu s’afficher</strong><small>${esc(e.message)} — envoie une capture de ce message pour que je corrige.</small></div></div>`;
+    }
+  }
+  function renderIn(box) {
+    const c = compute(); if (!c) { box.innerHTML = '<div class="empty-card">Chargement…</div>'; return; }
     const { A, evs } = c, P = settings(A);
     fetchNeighbors(A);
     if (!evs.length) { box.innerHTML = '<div class="empty-card">Trace ta route avec un terrain de départ et d’arrivée : les performances de décollage et d’atterrissage s’afficheront ici, piste par piste.</div>'; return; }
@@ -328,3 +334,5 @@ const KFP = (function () {
   return { render, status, schema, dossierHtml, CHARTS, chartDist };
 })();
 window.KFP = KFP;
+// erreurs affichées à l'écran (pour pouvoir les signaler)
+window.addEventListener('error', e => { if (e.message && window.KFAPP) KFAPP.toast('Erreur : ' + e.message + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '')); });

@@ -26,7 +26,7 @@ const KFN = (function () {
   const COND = {
     AS: 'hors service', AU: 'non disponible', AW: 'complètement retiré', AC: 'retiré pour maintenance', AD: 'disponible de jour seulement', AF: 'contrôlé en vol, fiable', AG: 'contrôlé au sol, essais en vol à suivre', AH: 'heures de service modifiées', AK: 'reprise du fonctionnement normal', AL: 'opérationnel (sous réserve des restrictions)', AM: 'service militaire seulement', AN: 'disponible de nuit seulement', AO: 'opérationnel', AP: 'disponible sur autorisation préalable', AR: 'disponible sur demande', AX: 'fonctionnement anormal',
     CA: 'activé', CC: 'terminé', CD: 'désactivé', CE: 'érigé', CF: 'fréquence modifiée', CG: 'déclassé', CH: 'modifié', CI: 'indicatif modifié', CL: 'réaligné', CM: 'déplacé', CN: 'annulé', CO: 'opérationnel', CP: 'puissance réduite', CR: 'remplacé temporairement', CS: 'installé', CT: 'en essai, ne pas utiliser',
-    HA: 'conditions de surface', HB: 'coefficient de freinage', HC: 'neige compactée', HD: 'neige sèche', HE: 'eau', HF: 'dégivré / déneigé', HG: 'fauchage en cours', HH: 'risque', HI: 'glace', HJ: 'lancement prévu', HK: 'migration d’oiseaux', HL: 'déneigement terminé', HM: 'balisé par…', HN: 'neige mouillée ou fondante', HO: 'obscurci par la neige', HP: 'déneigement en cours', HQ: 'opération annulée', HR: 'eau stagnante', HS: 'sablage en cours', HT: 'approche selon la zone de signalisation', HU: 'lancement en cours', HV: 'travaux terminés', HW: 'travaux en cours', HX: 'concentration d’oiseaux', HY: 'bancs de neige', HZ: 'gelé',
+    HA: 'conditions de surface', HB: 'coefficient de freinage', HC: 'neige compactée', HD: 'neige sèche', HE: 'eau', HF: 'dégivé / déneigé', HG: 'fauchage en cours', HH: 'risque', HI: 'glace', HJ: 'lancement prévu', HK: 'migration d’oiseaux', HL: 'déneigement terminé', HM: 'balisé par…', HN: 'neige mouillée ou fondante', HO: 'obscurci par la neige', HP: 'déneigement en cours', HQ: 'opération annulée', HR: 'eau stagnante', HS: 'sablage en cours', HT: 'approche selon la zone de signalisation', HU: 'lancement en cours', HV: 'travaux terminés', HW: 'travaux en cours', HX: 'concentration d’oiseaux', HY: 'bancs de neige', HZ: 'gelé',
     LA: 'fonctionne sur alimentation de secours', LB: 'réservé aux aéronefs basés', LC: 'fermé', LD: 'dangereux', LE: 'fonctionne sans alimentation de secours', LF: 'interférences', LG: 'fonctionne sans identification', LH: 'inutilisable pour les aéronefs de plus de…', LI: 'fermé aux IFR', LK: 'fonctionne en feu fixe', LL: 'utilisable sur une longueur de… / largeur de…', LN: 'fermé aux vols de nuit', LP: 'interdit à…', LR: 'aéronefs limités aux pistes et voies de circulation', LS: 'soumis à interruption', LT: 'limité à…', LV: 'fermé aux VFR', LW: 'aura lieu', LX: 'à utiliser avec prudence en raison de…',
     XX: '(voir texte)'
   };
@@ -145,7 +145,7 @@ const KFN = (function () {
       META = { ids, at: j.fetchedAt, source: j.source, manual: false };
       saveCache();
     } catch (e) {
-      err = 'Récupération automatique impossible (' + e.message + '). Utilise « Coller mes NOTAM » depuis SOFIA Briefing.';
+      err = 'La récupération automatique ne marche pas en ce moment : le service public de la FAA qu’utilisait KeyFlight a été fermé. Utilise la méthode SOFIA ci-dessous (2 gestes).';
     }
     busy = false; render(); draw(); if (A()) A().updateStatus();
   }
@@ -196,7 +196,9 @@ const KFN = (function () {
         <div class="nt-actions"><button class="btn" id="nt-fetch" ${busy ? 'disabled' : ''}>${busy ? 'Récupération…' : '↻ Récupérer pour ma route'}</button><button class="btn ghost" id="nt-paste-btn">Coller mes NOTAM</button></div></div>
       ${err ? `<p class="nt-err">${esc(err)}</p>` : ''}
       ${age !== null && age > 180 ? '<p class="nt-err">Liste vieille de plus de 3 h : actualise juste avant le vol.</p>' : ''}
-      <div class="nt-paste" id="nt-paste" hidden><p class="small">Sur <b>sofia-briefing.aviation-civile.gouv.fr</b> → Préparation de vol → NOTAM « Route » ou « Aérodrome », copie tout le texte puis colle-le ici.</p><textarea id="nt-text" rows="7" placeholder="A1234/26 NOTAMN&#10;Q) LFFF/QMRLC/IV/NBO/A/000/999/4903N00213E005&#10;A) LFPA B) 2612101200 C) 2612201800&#10;E) RWY 05/23 CLSD"></textarea><button class="btn" id="nt-parse">Décoder</button></div>
+      <div class="nt-paste" id="nt-paste" ${err || !LIST.length ? '' : 'hidden'}><p class="small"><b>Méthode sûre :</b> ouvre SOFIA Briefing, fais ta préparation de vol (NOTAM « Route » ou « Aérodrome »), copie tout le texte des NOTAM, reviens ici et touche « Coller et décoder ».</p>
+        <div class="row-actions"><a class="btn" href="https://sofia-briefing.aviation-civile.gouv.fr" target="_blank" rel="noopener">↗ Ouvrir SOFIA Briefing</a><button class="btn primary" id="nt-clip">📋 Coller et décoder</button></div>
+        <textarea id="nt-text" rows="6" placeholder="Ou colle le texte ici à la main :&#10;A1234/26 NOTAMN&#10;Q) LFFF/QMRLC/IV/NBO/A/000/999/4903N00213E005&#10;A) LFPA B) 2612101200 C) 2612201800&#10;E) RWY 05/23 CLSD"></textarea><button class="btn" id="nt-parse">Décoder le texte collé</button></div>
       <div class="nt-bar"><div class="nt-seg" role="group">${[['vol', 'Mon vol'], ['route', 'Ma route'], ['tout', 'Tout']].map(([k, l]) => `<button class="${filter === k ? 'on' : ''}" data-nf="${k}">${l}</button>`).join('')}</div>
         <label class="chk"><input type="checkbox" id="notam-map" ${localStorage.getItem('kf.nmap') === '0' ? '' : 'checked'}> sur la carte</label>
         <span class="muted small">${shown.length} affiché(s) sur ${LIST.length}</span></div>
@@ -208,6 +210,12 @@ const KFN = (function () {
     const t = e.target;
     if (t.id === 'nt-fetch') fetchAll();
     if (t.id === 'nt-paste-btn') { const p = document.getElementById('nt-paste'); p.hidden = !p.hidden; }
+    if (t.id === 'nt-clip') {
+      if (!navigator.clipboard || !navigator.clipboard.readText) { err = 'Ton navigateur ne permet pas de lire le presse-papiers : colle le texte à la main dans la case, puis « Décoder ».'; render(); return; }
+      navigator.clipboard.readText().then(txt => { document.getElementById('nt-text').value = txt; document.getElementById('nt-parse').click(); })
+        .catch(() => { err = 'Accès au presse-papiers refusé : appuie longuement dans la case, « Coller », puis « Décoder ».'; render(); });
+      return;
+    }
     if (t.id === 'nt-parse') {
       const l = splitRaw(document.getElementById('nt-text').value);
       if (!l.length) { err = 'Aucun NOTAM reconnu dans le texte collé (il faut les champs Q) A) B) C) E)).'; render(); return; }
