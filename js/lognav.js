@@ -11,9 +11,16 @@
   const clean = n => String(n || '').replace(/\s+(airfield|airport|aerodrome|aérodrome)$/i, '').split(/[-–]/)[0].trim();
   const short = s => String(s || '').replace(/^(APP|TWR|AFIS|FIS|ACS|A\/A)\s+/, '').replace(/\s*\(SIV\)$/, '').replace(/[A-ZÀ-Ý][A-ZÀ-Ý'-]+/g, w => w[0] + w.slice(1).toLowerCase());
 
-  function lognav() {
-    const app = A(), S = app.S, p = app.params();
+  // opts (débriefing) : pts = route du vol, dep = heure de décollage réelle, real = heures réelles de passage
+  function lognav(opts) {
+    const app = A(), S = app.S;
+    if (!opts || !opts.pts) return build(app, S, app.params(), {});
+    const keep = S.pts; S.pts = opts.pts;
+    try { const p = app.params(); if (opts.dep) p.dep = new Date(opts.dep); return build(app, S, p, opts); } finally { S.pts = keep; }
+  }
+  function build(app, S, p, opts) {
     if (S.pts.length < 2) { app.toast('Trace ta route d’abord'); return; }
+    const real = opts.real || [];
     const res = KF.computeLog(S.pts, p), st = app.mbState(), ac = app.ac();
     const plan = window.KFG ? KFG.freqPlan() : null;
     const dep = S.pts[0], arr = S.pts[S.pts.length - 1];
@@ -28,10 +35,10 @@
     // lignes : un report par point, les valeurs de la branche sur la ligne du point d'arrivée de la branche
     const rows = [];
     const sg0 = fqAt(0);
-    rows.push({ rep: nm(dep), sub: 'départ', est: hm(p.dep), fq: sg0 });
+    rows.push({ rep: nm(dep), sub: 'départ', est: hm(p.dep), real: hm(real[0]), fq: sg0 });
     res.legs.forEach((lg, i) => {
       const sg = fqAt((atD[i] + atD[i + 1]) / 2), sgEnd = fqAt(atD[i + 1]);
-      rows.push({ alt: S.pts[i + 1].alt || S.p.alt || 2500, rm: d3(lg.rm), cm: d3(lg.cm), dist: r1(lg.dist), t0: Math.round(lg.dist / tas * 60), tc: Number.isFinite(lg.t) ? Math.round(lg.t) : '', rep: nm(lg.to), sub: lg.to.icao && ad(lg.to.icao) ? clean(ad(lg.to.icao).n) : '', est: hm(lg.eta), fq: i === res.legs.length - 1 ? sgEnd : sg });
+      rows.push({ alt: S.pts[i + 1].alt || S.p.alt || 2500, rm: d3(lg.rm), cm: d3(lg.cm), dist: r1(lg.dist), t0: Math.round(lg.dist / tas * 60), tc: Number.isFinite(lg.t) ? Math.round(lg.t) : '', rep: nm(lg.to), sub: lg.to.icao && ad(lg.to.icao) ? clean(ad(lg.to.icao).n) : '', est: hm(lg.eta), real: hm(real[i + 1]), fq: i === res.legs.length - 1 ? sgEnd : sg });
     });
     // dégagement éventuel
     let altnRow = null;
@@ -43,7 +50,7 @@
     const fp = st.fp, row = r => `<tr class="${r.sub === 'dégagement' ? 'altn' : ''}">
       <td>${esc(r.alt ?? '')}</td><td>${esc(r.rm ?? '')}</td><td class="cm">${esc(r.cm ?? '')}</td><td>${esc(r.dist ?? '')}</td><td>${esc(r.t0 ?? '')}</td><td class="tc">${esc(r.tc ?? '')}</td>
       <td class="rep"><div><b>${esc(r.rep ?? '')}</b>${r.sub ? `<small>${esc(r.sub)}</small>` : ''}</div></td>
-      <td class="est">${esc(r.est ?? '')}</td><td></td><td></td><td></td><td class="id">${r.fq ? esc(short(r.fq.name)) : ''}</td><td class="fq">${r.fq && r.fq.f !== '—' ? esc(r.fq.f) : ''}</td></tr>`;
+      <td class="est">${esc(r.est ?? '')}</td><td class="real">${esc(r.real ?? '')}</td><td></td><td></td><td class="id">${r.fq ? esc(short(r.fq.name)) : ''}</td><td class="fq">${r.fq && r.fq.f !== '—' ? esc(r.fq.f) : ''}</td></tr>`;
     const memo = (t, items) => `<tr><th>${t}</th></tr>` + items.map(x => `<tr><td>${x}</td></tr>`).join('');
     const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Log de nav · ${esc(nm(dep))} → ${esc(nm(arr))}</title>
 <style>
@@ -61,7 +68,7 @@ table{border-collapse:collapse;width:100%}.log{table-layout:fixed}body{width:278
 .log td.cm{font-weight:bold;font-size:12pt}.log td.tc{font-weight:bold}
 .log td.rep{width:31mm;padding:0}.log td.rep div{height:100%;min-height:9mm;display:flex;flex-direction:column;justify-content:center;padding-left:5mm;clip-path:polygon(0 0,100% 0,100% 100%,0 100%,4mm 50%)}
 .log td.rep b{font-size:10.5pt}.log td.rep small{font-size:7pt}
-.log td.est{font-weight:bold}.log td.id{font-size:7.5pt;width:20mm}.log td.fq{font-size:8.5pt;width:15mm}
+.log td.est{font-weight:bold}.log td.real{font-weight:bold;color:#0047ab}.log td.id{font-size:7.5pt;width:20mm}.log td.fq{font-size:8.5pt;width:15mm}
 .log tr.altn td{background:#f6f6f6;font-style:italic}
 .side{border-left:1.5px solid #000;display:flex;flex-direction:column}
 .side table th{background:#d9d9d9;font-size:7.8pt;border:1px solid #000;padding:.2mm}
