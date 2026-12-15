@@ -28,11 +28,44 @@
       try {
         const r = await fetch(`api/traffic?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&r=${cfg.r}`, { cache: 'no-store' });
         if (!r.ok) throw new Error('HTTP ' + r.status);
-        last = await r.json(); err = 0; draw(me);
+        last = await r.json(); err = 0;
+        if (!last.src || !last.src.adsb) await directAdsb(lat, lon); // le relais n'a pas eu l'ADS-B : on le demande depuis l'appareil
+        draw(me);
       } catch (e) { if (++err === 2) toast('📡 Trafic indisponible pour le moment (réseau)'); setBtn(); }
     }
     timer = setTimeout(poll, document.body.classList.contains('kfv-on') ? 8000 : 15000);
   }
+  // ADS-B demandé directement par le navigateur quand les sources refusent le relais (limites de requêtes)
+  const HELI = /^(EC\d|H1[2-6]\d|H\d{3}|AS3\d|AS5\d|AS6\d|R22|R44|R66|B06|B47|B4\d\d|A10\d|A1[1-6]9|AW\d|S76|S92|EH10|NH90|SA3\d|BK17|UH\d|CABR|G2CA|EN28|EN48|MI\d|PUMA|TIGR|LYNX)/;
+  const LIGHT = /^(C1\d\d|C2\d\d|P28|PA\d|DR\d|DV\d|BE[1-3]\d|M20|SR2\d|TB\d|TOBA|RALL|DA[24]\d|CAP\d|ATL|AT[3-9]|WT9|TL\d|PIVI|J3|HR\d|R2\d|D140|MCR|EVSS|S22|SV4|RV\d|C42|DYNA|VL3)/;
+  const CATS = { A7: 'heli', B1: 'glider', B2: 'balloon', B3: 'para', B4: 'ulm', B6: 'drone', A5: 'heavy', A3: 'airliner', A4: 'airliner', A6: 'mil', A2: 'jet', A1: 'light' };
+  let directOff = 0;
+  async function directAdsb(lat, lon) {
+    if (Date.now() < directOff) return;
+    const L = lat.toFixed(4), O = lon.toFixed(4), R = cfg.r;
+    for (const url of [`https://api.adsb.lol/v2/lat/${L}/lon/${O}/dist/${R}`, `https://api.airplanes.live/v2/point/${L}/${O}/${R}`]) {
+      try {
+        const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 5000);
+        const x = await fetch(url, { signal: ctl.signal }); clearTimeout(to);
+        if (!x.ok) continue;
+        const j = await x.json();
+        const add = (j.ac || j.aircraft || []).filter(a => Number.isFinite(a.lat) && Number.isFinite(a.lon) && !/^C/.test(a.category || '')).map(a => {
+          const t = (a.t || '').toUpperCase();
+          return { id: 'a' + a.hex, src: 'ADS-B', reg: (a.r || a.flight || a.hex || '').trim(), call: (a.flight || '').trim(), lat: a.lat, lon: a.lon,
+            alt: a.alt_baro === 'ground' ? 0 : Number.isFinite(a.alt_baro) ? a.alt_baro : Number.isFinite(a.alt_geom) ? a.alt_geom : null,
+            trk: a.track ?? a.true_heading ?? 0, gs: Number.isFinite(a.gs) ? Math.round(a.gs) : null, age: Math.round(a.seen_pos ?? a.seen ?? 0), type: a.t || '', desc: a.desc || '',
+            cat: HELI.test(t) ? 'heli' : CATS[(a.category || '').toUpperCase()] || (LIGHT.test(t) ? 'light' : 'unknown'), ground: a.alt_baro === 'ground' };
+        });
+        // l'ADS-B identifie mieux le type : il remplace l'entrée OGN du même avion
+        const byReg = new Map(add.map(t => [(t.reg || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), t]));
+        last.ac = [...add, ...last.ac.filter(t => !byReg.has((t.reg || '').toUpperCase().replace(/[^A-Z0-9]/g, '')))];
+        last.src = Object.assign(last.src || {}, { adsb: new URL(url).host + ' (appareil)' });
+        return;
+      } catch (e) { /* source suivante */ }
+    }
+    directOff = Date.now() + 60e3; // aucune source : on réessaie dans une minute
+  }
+
   // silhouettes vues de dessus, nez vers le haut (viewBox 32×32) et taille à l'écran selon la catégorie
   const SHAPES = {
     light: { s: 26, d: 'M15 3.5c0-.8.4-1.5 1-1.5s1 .7 1 1.5V9h12v3.2l-12 1.3-.4 8.6 4.4.9v2.3l-5 .5-1 2-1-2-5-.5V23l4.4-.9-.4-8.6L3 12.2V9h12z' },
