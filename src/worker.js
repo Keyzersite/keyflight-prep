@@ -1,6 +1,8 @@
 // Point d'entrée Cloudflare Worker : sert le site (fichiers statiques) et le relais météo /api/wx
 import { onRequestGet as wx } from '../functions/api/wx.js';
 import { onRequestGet as notam } from '../functions/api/notam.js';
+import { vac } from '../functions/api/vac.js';
+import { traffic } from '../functions/api/traffic.js';
 
 export default {
   async fetch(request, env) {
@@ -22,6 +24,11 @@ export default {
       if (!env.POS) return new Response(JSON.stringify({ error: 'synchro indisponible' }), { status: 503, headers: { 'Content-Type': 'application/json' } });
       return env.POS.get(env.POS.idFromName('sync:' + sm[1])).fetch(request);
     }
+    // cartes VAC du SIA (PDF), pour l'affichage sur la carte
+    const vm = url.pathname.match(/^\/api\/vac\/([A-Z]{4})$/);
+    if (vm) return vac(vm[1]);
+    // trafic en direct (OGN + ADS-B)
+    if (url.pathname === '/api/traffic') return traffic(request);
     if (url.pathname === '/api/notam') {
       if (request.method !== 'GET') return new Response('Méthode non autorisée', { status: 405 });
       return notam({ request });
