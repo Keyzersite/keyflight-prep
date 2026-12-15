@@ -183,24 +183,55 @@ const KFZ = (function () {
     }
   }
 
+
+  // ---------- styles du bloc « Espaces aériens sur la route » : compact, repliable, le log garde la place ----------
+  (function () {
+    const st = document.createElement('style');
+    st.textContent = `
+.log-zones { flex: 0 1 auto; max-height: 42%; overflow-y: auto; border-top: 1px solid var(--line); padding: 0 12px; }
+.log-zones:empty { display: none; }
+.legs { min-height: 40%; }
+.zwrap > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; position: sticky; top: 0; background: var(--surf); padding: 8px 0; z-index: 1; }
+.zwrap > summary::marker, .zleg > summary::marker { content: ''; }
+.log-zones h3 { font: 700 16px var(--cond); margin: 0; }
+.zbadge { margin-left: auto; font: 700 12px var(--cond); padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--go) 20%, transparent); color: var(--go); }
+.zbadge.ko { background: color-mix(in srgb, var(--nogo) 20%, transparent); color: var(--nogo); }
+.zleg { padding: 6px 8px; margin-bottom: 6px; }
+.zleg-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-start; gap: 2px 6px; font-size: 14px; cursor: pointer; color: var(--ink); } .zleg-h .zmax { margin-left: auto; }
+.zleg-h .zwarn, .zleg-h .zok { flex-basis: 100%; margin: 0; } .zok { font-size: 12.5px; color: var(--muted); }
+.zbody .note { padding: 0 0 10px; }`;
+    (document.head || document.documentElement).appendChild(st);
+  })();
+
   // ---------- rendu du log : zones et altitude max par branche ----------
   function renderLog() {
     const box = document.getElementById('log-zones'); if (!box) return;
     if (!DATA) { box.innerHTML = ''; return; }
     const ana = analyse();
     if (!ana || !ana.legs.length) { box.innerHTML = ''; return; }
-    box.innerHTML = '<h3>Espaces aériens sur la route</h3>' + ana.legs.map(l => {
+    // état des volets ouverts, gardé entre deux rendus
+    const was = new Set([...box.querySelectorAll('details.zleg[open]')].map(d => d.dataset.k));
+    let wrapOpen = false; try { wrapOpen = localStorage.getItem('kf.zopen') === '1'; } catch (e) { /* */ }
+    let nKo = 0;
+    const legs = ana.legs.map(l => {
       const nm = p => esc(p.icao || p.name);
       const crossed = l.zones.filter(x => x.crossed && x.z.t !== 'SIV' && x.z.t !== 'FIR' && x.lo <= l.alt + 2000);
       const above = l.zones.filter(x => x.crossed && x.z.t !== 'SIV' && x.z.t !== 'FIR' && x.lo > l.alt + 2000).length;
       const near = l.zones.filter(x => !x.crossed && x.d <= 1 && /^(P|R|D|CTR|TRA|Pje)$/.test(x.z.t));
       const conflict = crossed.filter(x => x.inAlt && (needsClr(x.z) || /^(R|D|TRA|Pje)$/.test(x.z.t)));
+      if (conflict.length) nKo++;
       const chip = x => `<button class="zchip z-${esc(x.z.t)} ${x.inAlt ? 'alt' : ''}" data-zi="${x.zi}" title="${esc(TYPE_TXT[x.z.t] || '')}">${esc(zname(x.z))}<small>${esc(hTxt(x.z.lo))}–${esc(hTxt(x.z.hi))}${x.crossed ? '' : ' · ' + x.d.toFixed(1).replace('.', ',') + ' NM'}</small></button>`;
-      return `<div class="zleg ${conflict.length ? 'ko' : ''}"><div class="zleg-h"><b>${nm(l.a)} → ${nm(l.b)}</b>
-        <span class="zmax">${l.sfc.length ? 'Clairance dès le sol (' + esc(zname(l.sfc[0])) + ')' : l.maxAlt ? 'Max sans clairance : <b>' + (Math.floor(l.maxAlt / 100) * 100 - 100).toLocaleString('fr-FR') + ' ft</b> <small>(' + esc(zname(l.maxBy)) + ')</small>' : 'Pas d’espace contrôlé bas sur la branche'}</span></div>
-        ${conflict.length ? `<p class="zwarn">⚠ À ${l.alt} ft tu entres dans ${conflict.map(x => esc(zname(x.z))).join(', ')}</p>` : ''}
-        <div class="zchips">${crossed.map(chip).join('')}${near.map(chip).join('')}</div>${above ? `<small>+ ${above} espace(s) plus haut (plancher > ${(l.alt + 2000).toLocaleString('fr-FR')} ft)</small>` : ''}</div>`;
-    }).join('') + `<p class="note">Zones : export XML SIA (AIRAC ${esc(DATA.eff || '')}). Plancher en FL converti à 100 ft par niveau. Vérifie activité et NOTAM.</p>`;
+      const k = (l.a.icao || l.a.name) + '>' + (l.b.icao || l.b.name);
+      const max = l.sfc.length ? 'Clairance dès le sol (' + esc(zname(l.sfc[0])) + ')' : l.maxAlt ? 'Max sans clairance : <b>' + (Math.floor(l.maxAlt / 100) * 100 - 100).toLocaleString('fr-FR') + ' ft</b>' : 'Pas d’espace contrôlé bas';
+      return `<details class="zleg ${conflict.length ? 'ko' : ''}" data-k="${esc(k)}" ${was.has(k) ? 'open' : ''}><summary class="zleg-h"><b>${nm(l.a)} → ${nm(l.b)}</b>
+        <span class="zmax">${max}</span>
+        ${conflict.length ? `<span class="zwarn">⚠ À ${l.alt} ft : ${conflict.length} espace${conflict.length > 1 ? 's' : ''} à clairance ou à activité</span>` : `<span class="zok">${crossed.length + near.length} espace${crossed.length + near.length > 1 ? 's' : ''} sur la branche</span>`}</summary>
+        ${conflict.length ? `<p class="zwarn">Tu entres dans ${conflict.map(x => esc(zname(x.z))).join(', ')}</p>` : ''}
+        <div class="zchips">${crossed.map(chip).join('')}${near.map(chip).join('')}</div>${above ? `<small>+ ${above} espace(s) plus haut (plancher > ${(l.alt + 2000).toLocaleString('fr-FR')} ft)</small>` : ''}</details>`;
+    }).join('');
+    box.innerHTML = `<details class="zwrap" ${wrapOpen ? 'open' : ''}><summary><h3>Espaces aériens sur la route</h3>${nKo ? `<span class="zbadge ko">⚠ ${nKo} branche${nKo > 1 ? 's' : ''}</span>` : '<span class="zbadge">OK</span>'}</summary>
+      <div class="zbody">${legs}<p class="note">Touche une branche pour voir ses espaces. Zones : export XML SIA (AIRAC ${esc(DATA.eff || '')}). Plancher en FL converti à 100 ft par niveau. Vérifie activité et NOTAM.</p></div></details>`;
+    box.querySelector('.zwrap').addEventListener('toggle', e => { try { localStorage.setItem('kf.zopen', e.target.open ? '1' : '0'); } catch (er) { /* */ } });
   }
   document.addEventListener('click', e => {
     const b = e.target.closest('.zchip'); if (!b || !DATA) return;
