@@ -321,7 +321,7 @@ const KFV = (function () {
       if (v === 'prev' && k > 1) k--;
       if (v === 'next' && k < pts.length - 1) k++;
       if (v === 'follow') { follow = true; b.classList.add('on'); }
-      if (v === 'direct') nearest();
+      if (v === 'direct') { if (window.KFSEC) { KFSEC.nearest(); return; } nearest(); }
       if (v === 'stop') { stop(); return; }
       render();
     });
@@ -336,6 +336,8 @@ const KFV = (function () {
     app.toast(direct ? 'Direct ' + best.a.i + ' ' + best.a.n + ' (' + best.d.toFixed(1).replace('.', ',') + ' NM). Touche à nouveau pour reprendre la route.' : 'Retour à la route');
   }
   const freq = a => (a.f || []).map(x => x.t + ' ' + x.f).join(' · ');
+  // direct vers un aérodrome choisi ailleurs (panneau « Plus proche », écran urgence) ; null = retour à la route
+  function setDirect(a) { direct = a ? { i: a.i, n: a.n, lat: a.la, lon: a.lo, f: freq(a) } : null; render(); }
   function cell(label, val, sub, cls) { return `<div class="kv-c ${cls || ''}"><small>${label}</small><b>${val}</b>${sub ? `<em>${sub}</em>` : ''}</div>`; }
   function render() {
     if (!on || !hud) return;
@@ -378,7 +380,7 @@ const KFV = (function () {
       cell('Altitude GPS', fix.alt === null ? '—' : Math.round(fix.alt / 10) * 10 + ' ft', 'précision ±' + Math.round(fix.acc || 0) + ' m') +
       xteHtml + planHtml +
       cell('Arrivée', Number.isFinite(eteEnd) ? hhmm(Date.now() + eteEnd * 6e4) : '—', 'dans ' + fmtMin(eteEnd)) +
-      cell('Carburant', Math.max(0, Math.round(left)) + ' L', 'estimé · ' + fmtMin(Math.max(0, left) / conso * 60) + ' d’autonomie', left / conso * 60 < 45 ? 'kv-late' : '');
+      (window.KFFUEL && KFFUEL.cell ? KFFUEL.cell(cell) : cell('Carburant', Math.max(0, Math.round(left)) + ' L', 'estimé · ' + fmtMin(Math.max(0, left) / conso * 60) + ' d’autonomie', left / conso * 60 < 45 ? 'kv-late' : ''));
     const a = zoneAlert();
     const key = a ? a.lvl + a.txt : '';
     if (a && key !== alertKey && navigator.vibrate) navigator.vibrate(a.lvl === 'ko' ? [300, 120, 300] : 200);
@@ -408,6 +410,6 @@ const KFV = (function () {
 
   function init() { injectCss(); addButton(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
-  return { start, stop, sendStart, sendStop, get on() { return on; }, gpx, zonesAt };
+  return { start, stop, sendStart, sendStop, get on() { return on; }, gpx, zonesAt, setDirect, get fix() { return fix && Date.now() - lastFixAt < 15000 ? fix : null; }, get direct() { return direct; } };
 })();
 window.KFV = KFV;
