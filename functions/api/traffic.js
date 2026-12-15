@@ -75,7 +75,12 @@ export async function traffic(request) {
   const h = { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=5' };
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 85 || Math.abs(lon) > 180) return new Response('{"error":"position"}', { status: 400, headers: h });
   const dLat = r / 60, dLon = r / 60 / Math.cos(lat * Math.PI / 180);
-  const ogn = withTimeout(fetch(`https://live.glidernet.org/lxml.php?a=0&b=${(lat + dLat).toFixed(4)}&c=${(lat - dLat).toFixed(4)}&d=${(lon + dLon).toFixed(4)}&e=${(lon - dLon).toFixed(4)}`, { headers: UA }).then(x => x.ok ? x.text() : '').then(parseOgn), 6000);
+  // petit cache partagé (8 s) par zone : moins d'appels aux sources, qui limitent le nombre de requêtes
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const ck = new Request(`https://cache.keyflight/traffic/${(Math.round(lat * 20) / 20).toFixed(2)}/${(Math.round(lon * 20) / 20).toFixed(2)}/${r}`);
+  if (cache) { const hit = await cache.match(ck); if (hit) return new Response(hit.body, { headers: h }); }
+  const ogn = withTimeout(fetch(`https://live.glidernet.org/lxml.php?a=0&b=${(lat + dLat).toFixed(4)}&c=${(lat - dLat).toFixed(4)}&d=${(lon + dLon).toFixed(4)}&e=${(lon - dLon).toFixed(4)}`, { headers: { ...UA, Accept: 'text/xml,*/*' } })
+    .then(x => { if (!x.ok) throw new Error('HTTP ' + x.status); return x.text(); }).then(parseOgn), 8000);
   const [a, b] = await Promise.allSettled([ogn, adsb(lat, lon, r)]);
   const A = b.status === 'fulfilled' ? b.value : { list: [], host: null, why: [String(b.reason)] };
   const list = [], seen = new Map();
@@ -86,5 +91,7 @@ export async function traffic(request) {
     if (seen.has(k)) { const o = seen.get(k); if (o.cat === 'unknown' && t.cat !== 'unknown') o.cat = t.cat; continue; }
     seen.set(k, t); list.push(t);
   }
-  return new Response(JSON.stringify({ now: Date.now(), ac: list, src: { ogn: a.status === 'fulfilled', adsb: A.host, adsbErr: A.why } }), { headers: h });
+  const body = JSON.stringify({ now: Date.now(), ac: list, src: { ogn: a.status === 'fulfilled', ognErr: a.status === 'rejected' ? String(a.reason && a.reason.message || a.reason) : '', adsb: A.host, adsbErr: A.why } });
+  if (cache && list.length) await cache.put(ck, new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=8' } })).catch(() => {});
+  return new Response(body, { headers: h });
 }
