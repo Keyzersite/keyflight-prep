@@ -199,9 +199,43 @@ const KFZ = (function () {
 .zleg { padding: 6px 8px; margin-bottom: 6px; }
 .zleg-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-start; gap: 2px 6px; font-size: 14px; cursor: pointer; color: var(--ink); } .zleg-h .zmax { margin-left: auto; }
 .zleg-h .zwarn, .zleg-h .zok { flex-basis: 100%; margin: 0; } .zok { font-size: 12.5px; color: var(--muted); }
-.zbody .note { padding: 0 0 10px; }`;
+.zbody .note { padding: 0 0 10px; }
+.zgrip { flex: none; height: 16px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: ns-resize; touch-action: none; border-top: 1px solid var(--line); background: var(--surf2); user-select: none; }
+.zgrip::before { content: ''; width: 44px; height: 4px; border-radius: 4px; background: var(--muted); opacity: .6; }
+.zgrip:hover::before, .zgrip.drag::before { background: var(--acc); opacity: 1; }
+.log-zones.sized { max-height: none; flex: none; }
+.zsize { display: inline-flex; gap: 2px; } .zsize button { border: 1px solid var(--line); background: var(--surf2); color: var(--ink); border-radius: 6px; font: 700 12px var(--cond); padding: 2px 7px; cursor: pointer; } .zsize button.on { border-color: var(--acc); color: var(--acc); }`;
     (document.head || document.documentElement).appendChild(st);
   })();
+
+  // ---------- taille du bloc réglable : poignée à glisser entre le log et les espaces, ou boutons S / M / L ----------
+  const ZH = 'kf.zh';
+  function applyHeight(box, h) {
+    const log = document.getElementById('log'); if (!box || !log) return;
+    if (!h) { box.classList.remove('sized'); box.style.height = ''; return; }
+    const max = Math.max(120, log.clientHeight - 160);
+    box.classList.add('sized'); box.style.height = Math.max(48, Math.min(max, h)) + 'px';
+  }
+  function setupGrip() {
+    const box = document.getElementById('log-zones'); if (!box || document.getElementById('zgrip')) return;
+    const g = document.createElement('div'); g.id = 'zgrip'; g.className = 'zgrip'; g.title = 'Glisse pour agrandir ou réduire les espaces aériens';
+    box.before(g);
+    let h0 = 0; try { h0 = +localStorage.getItem(ZH) || 0; } catch (e) { /* */ }
+    applyHeight(box, h0);
+    let y0 = 0, hStart = 0;
+    const move = e => { applyHeight(box, hStart + (y0 - e.clientY)); };
+    const up = () => { g.classList.remove('drag'); document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); try { localStorage.setItem(ZH, String(box.getBoundingClientRect().height | 0)); } catch (e) { /* */ } const w = box.querySelector('.zwrap'); if (w && !w.open) w.open = true; };
+    g.addEventListener('pointerdown', e => { e.preventDefault(); y0 = e.clientY; hStart = box.getBoundingClientRect().height; g.classList.add('drag'); document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); });
+    g.addEventListener('dblclick', () => { try { localStorage.removeItem(ZH); } catch (e) { /* */ } applyHeight(box, 0); });
+    window.addEventListener('resize', () => { let h = 0; try { h = +localStorage.getItem(ZH) || 0; } catch (e) { /* */ } applyHeight(box, h); });
+  }
+  function sizePreset(k) {
+    const box = document.getElementById('log-zones'), log = document.getElementById('log'); if (!box || !log) return;
+    const H = log.clientHeight, h = k === 's' ? 150 : k === 'm' ? Math.round(H * 0.4) : Math.round(H - 170);
+    try { localStorage.setItem(ZH, String(h)); } catch (e) { /* */ }
+    applyHeight(box, h);
+    const w = box.querySelector('.zwrap'); if (w) w.open = true;
+  }
 
   // ---------- rendu du log : zones et altitude max par branche ----------
   function renderLog() {
@@ -229,11 +263,13 @@ const KFZ = (function () {
         ${conflict.length ? `<p class="zwarn">Tu entres dans ${conflict.map(x => esc(zname(x.z))).join(', ')}</p>` : ''}
         <div class="zchips">${crossed.map(chip).join('')}${near.map(chip).join('')}</div>${above ? `<small>+ ${above} espace(s) plus haut (plancher > ${(l.alt + 2000).toLocaleString('fr-FR')} ft)</small>` : ''}</details>`;
     }).join('');
-    box.innerHTML = `<details class="zwrap" ${wrapOpen ? 'open' : ''}><summary><h3>Espaces aériens sur la route</h3>${nKo ? `<span class="zbadge ko">⚠ ${nKo} branche${nKo > 1 ? 's' : ''}</span>` : '<span class="zbadge">OK</span>'}</summary>
-      <div class="zbody">${legs}<p class="note">Touche une branche pour voir ses espaces. Zones : export XML SIA (AIRAC ${esc(DATA.eff || '')}). Plancher en FL converti à 100 ft par niveau. Vérifie activité et NOTAM.</p></div></details>`;
+    setupGrip();
+    box.innerHTML = `<details class="zwrap" ${wrapOpen ? 'open' : ''}><summary><h3>Espaces aériens</h3>${nKo ? `<span class="zbadge ko">⚠ ${nKo} branche${nKo > 1 ? 's' : ''}</span>` : '<span class="zbadge">OK</span>'}<span class="zsize" title="Taille du bloc">${[['s', 'S'], ['m', 'M'], ['l', 'L']].map(([k, l]) => `<button type="button" data-zs="${k}">${l}</button>`).join('')}</span></summary>
+      <div class="zbody">${legs}<p class="note">Touche une branche pour voir ses espaces. Glisse la barre au-dessus du bloc (ou S / M / L) pour régler sa taille, double-clic pour revenir à l’automatique. Zones : export XML SIA (AIRAC ${esc(DATA.eff || '')}). Plancher en FL converti à 100 ft par niveau. Vérifie activité et NOTAM.</p></div></details>`;
     box.querySelector('.zwrap').addEventListener('toggle', e => { try { localStorage.setItem('kf.zopen', e.target.open ? '1' : '0'); } catch (er) { /* */ } });
   }
   document.addEventListener('click', e => {
+    const zs = e.target.closest('[data-zs]'); if (zs) { e.preventDefault(); sizePreset(zs.dataset.zs); return; }
     const b = e.target.closest('.zchip'); if (!b || !DATA) return;
     const app = A(), zi = +b.dataset.zi, z = DATA.z[zi];
     const ana = analyse(); let ctx = null;
