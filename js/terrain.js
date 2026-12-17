@@ -66,7 +66,10 @@
 .kt-ice { border-radius: 8px; padding: 6px 10px; display: flex; flex-direction: column; background: var(--surf2); border-left: 4px solid var(--kic); }
 .kt-ice span { font-size: 12px; color: var(--muted); } .kt-ice b { color: var(--kic); } .kt-ice small { color: var(--muted); font-size: 12px; } .kt-ice em { font-style: normal; font-size: 12.5px; }
 .kt-i0 { --kic: var(--go); } .kt-i1 { --kic: var(--warn); } .kt-i2 { --kic: #e2570f; } .kt-i3 { --kic: var(--nogo); } .kt-ix { --kic: var(--muted); }
-.kt-act { display: flex; flex-wrap: wrap; gap: 6px; }`;
+.kt-act { display: flex; flex-wrap: wrap; gap: 6px; }
+.leaflet-popup .pop-act { flex-wrap: wrap; }
+.leaflet-popup .pop-act .btn { flex: 1 1 auto; justify-content: center; text-align: center; white-space: nowrap; }
+.leaflet-popup .pop-act [data-ktinfo] { flex-basis: 100%; }`;
   function init() {
     const s = document.createElement('style'); s.textContent = CSS; document.head.appendChild(s);
     const host = document.getElementById('bilan');
