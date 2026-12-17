@@ -60,6 +60,14 @@ const KFP = (function () {
   const NB = {}; // METAR de terrains voisins : icao -> {at, metar}
   let SIA = null; // pistes officielles (export XML SIA)
   fetch('data/pistes-sia.json').then(r => r.ok ? r.json() : null).then(j => { SIA = j; render(); }).catch(() => {});
+  // distances déclarées (TODA, ASDA, LDA) lues chaque semaine dans le tableau de la VAC en vigueur : elles priment
+  let VACD = null;
+  fetch('data/vac-geo.json').then(r => r.ok ? r.json() : null).then(j => { VACD = j; render(); }).catch(() => {});
+  function vacEnd(icao, id) {
+    const d = VACD && VACD.ad && VACD.ad[icao] && VACD.ad[icao].d; if (!d) return null;
+    const r = d.r.find(x => x.id === id); if (!r) return null;
+    return { toda: r.toda || null, asda: r.asda || null, lda: r.lda || null, note: r.f ? (d.n || []).join(' · ') || 'voir la VAC' : '', airac: VACD.airac || '' };
+  }
   // piste officielle correspondant à une extrémité : longueur, LDA, revêtement, pente dans le sens de la piste
   function siaEnd(icao, e) {
     const ad = SIA && SIA[icao]; if (!ad) return null;
@@ -161,6 +169,8 @@ const KFP = (function () {
       const gustX = cond.wind && cond.wind.gust && cond.wind.dir !== null ? Math.abs(KF.components(e.hdg, cond.wind.dir, cond.wind.gust).cross) : Math.abs(comp.cross);
       const o = { head: comp.head, grass: surfKey === 'herbe', slope, wet: !!P.wet[ad.i], kind: 'to' };
       const row = { id: e.id, pair: e.pair, L: off ? off.L : e.L, lda: off ? off.lda : e.L, official: !!off, rawSurf: off && off.rawSurf, surf: surfKey, head: comp.head, cross: comp.cross, gustX, slope, slopeAuto: slopeSet === undefined || slopeSet === '' };
+      const vd = vacEnd(ad.i, e.id);
+      row.toda = (vd && vd.toda) || row.L; if (vd && vd.lda) row.lda = vd.lda; row.vac = !!vd; row.vnote = vd ? vd.note : '';
       if (doTo) {
         const roll = corrected(CHARTS.toRoll, chartDist(CHARTS.toRoll, cond.temp, pa, mTo), o);
         const d15 = corrected(CHARTS.to15, chartDist(CHARTS.to15, cond.temp, pa, mTo), o);
@@ -172,7 +182,7 @@ const KFP = (function () {
         const d15 = corrected(CHARTS.ld15, chartDist(CHARTS.ld15, cond.temp, pa, mLd), o2);
         row.ld = { roll: roll.d, d15: d15.d, need: d15.d * P.fLd, notes: d15.notes, raw15: chartDist(CHARTS.ld15, cond.temp, pa, mLd), rawRoll: chartDist(CHARTS.ldRoll, cond.temp, pa, mLd) };
       }
-      const rTo = row.to ? row.to.need / row.L : 0, rLd = row.ld ? row.ld.need / row.lda : 0, worst = Math.max(rTo, rLd);
+      const rTo = row.to ? row.to.need / row.toda : 0, rLd = row.ld ? row.ld.need / row.lda : 0, worst = Math.max(rTo, rLd);
       row.ok = row.L ? (worst <= 1 ? (worst <= 0.85 ? 'ok' : 'tight') : 'ko') : 'unk';
       if (row.head < -0.5 && row.ok === 'ok') row.ok = 'tight';
       if (gustX > num(A.ac().xwind, 15)) row.ok = row.ok === 'ko' ? 'ko' : 'tight';
@@ -214,7 +224,7 @@ const KFP = (function () {
       <div><small>Masse</small><b>${ev.doTo ? Math.round(ev.mTo) : Math.round(ev.mLd)} kg</b><em>${ev.doTo ? 'au décollage' : 'à l’atterrissage'}</em></div></div>`;
     const tiles = ev.rows.length ? `<div class="pf-tiles">${ev.rows.slice().sort((x, y) => x.id.localeCompare(y.id)).map(w => `<button class="pf-tile ${w === ev.best ? 'sel' : ''} pf-${w.ok}" data-lock="${esc(ad.i + ':' + w.id)}">
         <span class="pf-tag ${w.surf === 'herbe' ? 'g' : 'd'}">${w.surf === 'herbe' ? 'HERBE' : w.surf === 'dur' ? 'DUR' : '?'}</span><b>${esc(w.id)}</b>
-        <small>${w.L ? 'T:' + w.L + ' · L:' + w.lda + ' m' : 'longueur ?'}</small><small class="${w.slope > 0 ? 'up' : w.slope < 0 ? 'dn' : ''}">${w.slope ? (w.slope > 0 ? '↗ ' : '↘ ') + Math.abs(w.slope).toString().replace('.', ',') + ' %' : 'plane'}</small></button>`).join('')}</div>
+        <small>${w.L ? 'T:' + (w.toda || w.L) + ' · L:' + w.lda + ' m' : 'longueur ?'}</small><small class="${w.slope > 0 ? 'up' : w.slope < 0 ? 'dn' : ''}">${w.slope ? (w.slope > 0 ? '↗ ' : '↘ ') + Math.abs(w.slope).toString().replace('.', ',') + ' %' : 'plane'}</small></button>`).join('')}</div>
       <label class="chk pf-wet"><input type="checkbox" data-wet="${esc(ad.i)}" ${ev.wet ? 'checked' : ''}> 💧 Piste mouillée</label>
       <p class="pf-why">${ev.locked ? `Piste ${esc(ev.best.id)} choisie par toi. Touche-la à nouveau pour laisser KeyFlight choisir.` : `${esc(ev.best.id)} choisie automatiquement : ${!cond.wind ? 'vent inconnu, piste en dur la plus longue' : ev.best.head >= 0 ? 'face au vent' : 'la moins défavorable au vent'}${ev.best.ok === 'ok' ? ', distances suffisantes' : ''}. Touche une autre piste pour la garder.`} Sens du tour de piste : voir la VAC.</p>` : '';
     const rwys = ev.rows.length ? ev.rows.slice(0, 1).map((w, i) => {
@@ -226,7 +236,7 @@ const KFP = (function () {
         return `<div class="pf-bar ${need > avail ? 'ko' : need > avail * 0.85 ? 'tight' : 'ok'}"><i style="width:${pct.toFixed(1)}%"></i><span>${label} ${m0(need)} / ${what} ${m0(avail)}</span></div>`;
       };
       return `<div class="pf-rwy ${i === 0 ? 'best' : ''} pf-${w.ok}">
-        <div class="pf-rh"><b class="qfu">${esc(w.id)}</b><span>${w.L ? w.L + ' m' : 'longueur ?'}${w.official ? ' <em class="off">SIA</em>' : ''}${w.rawSurf ? ' · ' + esc(w.rawSurf) : ''}</span>
+        <div class="pf-rh"><b class="qfu">${esc(w.id)}</b><span>${w.L ? w.L + ' m' : 'longueur ?'}${w.vac ? ` · TODA ${w.toda} · LDA ${w.lda} <em class="off" title="Distances déclarées de la carte VAC en vigueur">VAC</em>` : w.official ? ' <em class="off">SIA</em>' : ''}${w.rawSurf ? ' · ' + esc(w.rawSurf) : ''}</span>
           <select data-surf="${esc(k)}" aria-label="Surface"><option value="dur"${w.surf === 'dur' ? ' selected' : ''}>dur</option><option value="herbe"${w.surf === 'herbe' ? ' selected' : ''}>herbe sèche</option>${w.surf === 'inconnue' ? '<option value="inconnue" selected>surface ?</option>' : ''}</select>
           <span class="pf-w">${hw} · ${xw}</span>
           <label class="pf-slope">pente <input type="number" step="0.5" data-slope="${esc(ad.i + ':' + w.id)}" value="${w.slopeAuto ? '' : w.slope}" placeholder="${w.slopeAuto ? (w.slope > 0 ? '+' : '') + String(w.slope).replace('.', ',') : '0'}">%</label></div>
@@ -238,7 +248,8 @@ const KFP = (function () {
           ${w.to ? `<div><small>Vr ${tip('vr')}</small><b>49 kt</b><em>90 km/h, rotation</em></div>` : ''}
           ${w.ld ? `<div><small>Vapp / Vs0 ${tip('vapp')}</small><b>67 / 52 kt</b><em>125 / 96 km/h</em></div>` : ''}
         </div>
-        ${w.L ? (w.to ? bar(w.to.need, 'Décollage', w.L, 'piste') : '') + (w.ld ? bar(w.ld.need, 'Atterrissage', w.lda, 'LDA') : '') : '<p class="muted small">Longueur de piste inconnue : vérifie sur la carte VAC.</p>'}
+        ${w.L ? (w.to ? bar(w.to.need, 'Décollage', w.toda, w.vac ? 'TODA' : 'piste') : '') + (w.ld ? bar(w.ld.need, 'Atterrissage', w.lda, 'LDA') : '') : '<p class="muted small">Longueur de piste inconnue : vérifie sur la carte VAC.</p>'}
+        ${w.vnote ? `<p class="pf-notes">⚠ Note de la VAC : ${esc(w.vnote)}</p>` : ''}
         ${(w.to || w.ld).notes.length ? `<p class="pf-notes">${esc((w.to || w.ld).notes.join(' · '))}</p>` : ''}
       </div>`;
     }).join('') : '<p class="muted">Pistes inconnues dans la base : consulte la carte VAC.</p>';
@@ -295,7 +306,7 @@ const KFP = (function () {
         <p>Les quatre abaques de la section 5 du manuel de vol HR 200/120 B (pages 5.04, 5.05, 5.10 et 5.11) ont été numérisés : distance selon la température, l’altitude-pression et la masse, pour une piste en dur, sèche et plane, par vent nul. Les exemples imprimés du manuel (530 m au décollage, 475 m à l’atterrissage) sont retrouvés à ±2 %.</p>
         <ul><li><b>Vent de face</b> : ×0,9 par tranche de 4 kt (manuel), compté à 50 % par prudence.</li><li><b>Vent arrière</b> : le manuel ne le traite pas ; estimation prudente de +10 % par 2 kt, compté à 150 %.</li>
         <li><b>Herbe sèche</b> : +7 % au décollage, +20 % à l’atterrissage (manuel). Herbe mouillée ou longue : non couverte, prévois beaucoup plus.</li><li><b>Pente</b> : estimation de 5 % par 1 % de pente montante (décollage) ou descendante (atterrissage).</li>
-        <li><b>Conditions</b> : METAR du terrain si ton passage est proche, sinon TAF, sinon METAR d’un terrain voisin à moins de 30 NM, sinon modèle. Longueurs, LDA, revêtement et pente viennent de l’export officiel du SIA (repère « SIA ») ; sinon de la base OurAirports. La pente est calculée depuis l’altitude des seuils et reste modifiable. Vérifie toujours sur la carte VAC.</li></ul></div></details>`;
+        <li><b>Conditions</b> : METAR du terrain si ton passage est proche, sinon TAF, sinon METAR d’un terrain voisin à moins de 30 NM, sinon modèle. Les distances déclarées (TODA pour le décollage, LDA pour l’atterrissage) viennent du tableau de la carte VAC en vigueur, relu chaque semaine (repère « VAC »). Longueur, revêtement et pente viennent de l’export officiel du SIA (repère « SIA ») ; sinon de la base OurAirports. La pente est calculée depuis l’altitude des seuils et reste modifiable. Vérifie toujours sur la carte VAC.</li></ul></div></details>`;
   }
   document.addEventListener('change', e => {
     const A = window.KFAPP; if (!A) return;
@@ -345,7 +356,7 @@ const KFP = (function () {
   function dossierHtml() {
     const c = compute(); if (!c || !c.evs.length) return '';
     return '<table class="tbl"><thead><tr><th>Terrain</th><th>Piste</th><th>Vent</th><th>TODR ×' + settings(c.A).fTo + '</th><th>LDR ×' + settings(c.A).fLd + '</th><th>Dispo</th><th>Statut</th></tr></thead><tbody>' +
-      c.evs.map(e => { const w = e.best; if (!w) return ''; return `<tr><td><b>${esc(e.ad.i)}</b> ${esc(e.r.role)}</td><td>${esc(w.id)}${e.wet ? ' 💧' : ''}</td><td>${Math.round(w.head)} kt face · ${Math.round(Math.abs(w.cross))} travers</td><td>${w.to ? m0(w.to.need) : '—'}</td><td>${w.ld ? m0(w.ld.need) : '—'}</td><td>${w.L ? w.L + ' / ' + w.lda + ' m' : '?'}</td><td>${{ ok: '✓ GO', tight: '! limite', ko: '✗ NO GO', unk: '?' }[w.ok]}</td></tr>`; }).join('') + '</tbody></table>';
+      c.evs.map(e => { const w = e.best; if (!w) return ''; return `<tr><td><b>${esc(e.ad.i)}</b> ${esc(e.r.role)}</td><td>${esc(w.id)}${e.wet ? ' 💧' : ''}</td><td>${Math.round(w.head)} kt face · ${Math.round(Math.abs(w.cross))} travers</td><td>${w.to ? m0(w.to.need) : '—'}</td><td>${w.ld ? m0(w.ld.need) : '—'}</td><td>${w.L ? (w.toda || w.L) + ' / ' + w.lda + ' m' : '?'}</td><td>${{ ok: '✓ GO', tight: '! limite', ko: '✗ NO GO', unk: '?' }[w.ok]}</td></tr>`; }).join('') + '</tbody></table>';
   }
   return { render, status, schema, dossierHtml, CHARTS, chartDist };
 })();
