@@ -5,6 +5,7 @@ Pour chaque aérodrome français (data/aerodromes.json), télécharge la VAC du 
 repère sur chaque page APP / ATT / GMC les graduations du cadre (degrés et minutes), ajuste
 latitude = a + b·y et longitude = a + b·x, trouve le cadre de la carte, et vérifie que le point de
 référence de l'aérodrome tombe bien dans le cadre. Le site s'en sert pour caler la VAC sur la carte.
+Lit aussi le tableau des distances déclarées (TODA, ASDA, LDA) pour les performances.
 
 Besoins : poppler-utils (pdftotext, pdftoppm, pdfinfo) et Pillow.
 Usage : python3 scripts/vac-geo.py   (lancé chaque semaine par .github/workflows/vac-geo.yml)
@@ -91,9 +92,43 @@ def kind_of(W, icao):
     txt = ' '.join(w[4] for w in W if w[1] < 60)
     m = re.search(r'AD\s*2\s+' + icao + r'\s+([A-Z]{3,4})\s*(\d{2})', txt)
     return (m[1] + ' ' + m[2]) if m else ''
+# distances déclarées (TORA/TODA/ASDA/LDA) lues dans le tableau de la VAC
+VAL = re.compile(r"\d{2,4}(?: ?\(\d\))?|\(\d\)|(?<!\S)-(?!\S)")
+def parse_val(x):
+    m = re.match(r'(\d+)', x)
+    return {'v': int(m[1]) if m else None, 'f': bool(re.search(r'\(\d\)', x))}
+def declared(pdf, n):
+    for p in range(1, n + 1):
+        t = subprocess.run(['pdftotext', '-layout', '-f', str(p), '-l', str(p), pdf, '-'], capture_output=True, text=True).stdout
+        lines = t.splitlines()
+        for i, line in enumerate(lines):
+            if not (re.search(r'\bRWY\b', line) and 'TODA' in line and 'LDA' in line): continue
+            hasTora = 'TORA' in line
+            ncol = 4 if hasTora else 3
+            rows, notes, miss = [], [], 0
+            for s in lines[i + 1:i + 40]:
+                s = s.replace('←', ' ').replace('→', ' ').strip()
+                if re.match(r'^(Aides|Consignes|Lighting|Remarques|Gestion)', s): break
+                if re.match(r'^\(\d\)', s): notes.append(re.sub(r'\s+', ' ', s)); continue
+                m = re.match(r'^(\d{2}[LRC]?)\s+(?:(\d{3})\s+)?(.*)$', s)
+                if not m or (not hasTora and not m[2]):
+                    miss += 1
+                    if rows and miss > 4: break
+                    continue
+                vals = VAL.findall(re.sub(r'\b\d+(?:[.,]\d+)?\s*x\s*\d+', ' ', m[3]))
+                if len(vals) < ncol: continue
+                v = [parse_val(x) for x in vals[-ncol:]]
+                if hasTora: r = {'id': m[1], 'tora': v[0]['v'], 'toda': v[1]['v'], 'asda': v[2]['v'], 'lda': v[3]['v']}
+                else: r = {'id': m[1], 'toda': v[0]['v'], 'asda': v[1]['v'], 'lda': v[2]['v']}
+                if any(x['f'] for x in v): r['f'] = 1
+                if not any(x.get('id') == r['id'] for x in rows): rows.append(r)
+            if rows: return {'r': rows, 'n': notes[:4]}
+    return None
 def run(icao):
     pdf = os.path.join(TMP, icao + '.pdf')
     n, size = npages(pdf); out = {'pages': [], 'n': n, 'size': size}
+    try: out['dd'] = declared(pdf, n)
+    except Exception: out['dd'] = None
     ad = ADS.get(icao)
     for p in range(1, n + 1):
         W = words(pdf, p); k = kind_of(W, icao); e = {'n': p, 'k': k}
@@ -156,8 +191,9 @@ def main():
                     if p.get('ap'): e['ap'] = 1
                 P.append(e)
             out['ad'][icao] = {'n': v['n'], 's': [round(x, 1) for x in v['size']], 'p': P}
+            if v.get('dd'): out['ad'][icao]['d'] = v['dd']
     n = sum(1 for a in out['ad'].values() if any('fy' in p for p in a['p']))
-    print(f'{n} aérodromes avec au moins une page calée')
+    print(f'{n} aérodromes avec au moins une page calée, {sum(1 for a in out["ad"].values() if a.get("d"))} avec les distances déclarées')
     if n < 100: sys.exit('Trop peu de VAC calées : table non remplacée')
     json.dump(out, open(os.path.join(ROOT, 'data', 'vac-geo.json'), 'w'), separators=(',', ':'))
 
