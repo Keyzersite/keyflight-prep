@@ -203,7 +203,7 @@
   // bouton Aéroweb (Météo-France) dans l'onglet Météo
   function aeroweb() {
     const row = document.querySelector('#view-meteo .row-actions'); if (!row || row.querySelector('.kn-aeroweb')) return;
-    const a = document.createElement('a'); a.className = 'btn kn-aeroweb'; a.href = 'https://aeroweb.meteo.fr/'; a.target = '_blank'; a.rel = 'noopener';
+    const a = document.createElement('a'); a.className = 'btn kn-aeroweb'; a.href = 'https://aeroweb.meteo.fr/#/menu/data'; a.target = '_blank'; a.rel = 'noopener';
     a.textContent = 'Aéroweb ↗'; a.title = 'Ouvrir Aéroweb (Météo-France) : TEMSI, WINTEM, cartes et dossiers de vol, avec ton compte';
     row.appendChild(a);
   }
