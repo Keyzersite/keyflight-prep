@@ -5,7 +5,7 @@
 'use strict';
 (function () {
   const num = (v, d) => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : d; };
-  const mm = m => { m = Math.round(m); return m >= 60 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') : m + ' min'; };
+  const mm = m => { if (m > 0 && m < 0.5) return '< 1 min'; m = Math.round(m); return m >= 60 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') : m + ' min'; };
   const L1 = l => (Math.round(l * 10) / 10).toLocaleString('fr-FR') + ' L';
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -18,9 +18,9 @@
     const still = nav ? KF.computeLog(pts, Object.assign({}, p, { legWinds: null, wspd: 0, wdir: 0 })).totT : 0;
     const stops = nav ? KF.stopsExtra(pts, integ, taxi).min : 0;
     const dep = taxi, arr = nav ? integ : 0;
-    const deles = Math.ceil(dep + (Number.isFinite(still) ? still : 0) + stops + arr - 0.01);
+    const deles = dep + (Number.isFinite(still) ? still : 0) + stops + arr;
     const windDelta = (Number.isFinite(withWind) ? withWind : 0) - (Number.isFinite(still) ? still : 0);
-    const route = Math.max(0, Math.ceil(windDelta - 0.01));
+    const route = Math.max(0, windDelta);
     const div = num(F.alt, 10);
     const resv = num(F.res, 30);
     const margeSaisie = num(F.extra, 0), marge = Math.max(15, margeSaisie);
@@ -30,7 +30,8 @@
     // carburant restant à l'atterrissage à destination (vent réel), règle club 45 min
     const ldL = fuelL - (dep + (Number.isFinite(withWind) ? withWind : 0) + stops + arr) * conso / 60;
     const ldMin = ldL / conso * 60;
-    return { a, conso, nav, dep, still, stops, arr, deles, windDelta, route, div, resv, night: resv >= 45, margeSaisie, marge, tot, need, fuelL, ldL, ldMin };
+    let appNeed = NaN; try { appNeed = A.mbState().fp.need; } catch (e) { /* */ }
+    return { appNeed, a, conso, nav, dep, still, stops, arr, deles, windDelta, route, div, resv, night: resv >= 45, margeSaisie, marge, tot, need, fuelL, ldL, ldMin };
   }
 
   function render() {
@@ -55,8 +56,8 @@
           ${row('Délestage', 'Procédures de départ, navigation, procédures arrivée', c.deles, dDetail)}
           ${row('Réserve de route', 'Prise en compte du vent réel', c.route, rDetail)}
           ${row('Plan de diversion', 'Terrain de dégagement', c.div, 'champ « Dégagement »')}
-          ${row('Réserve réglementaire', '30 min de jour · 45 min de nuit', c.resv, c.night ? 'nuit' : 'jour')}
-          ${row('Marge', 'Météo, attente · minimum 15 min', c.marge, c.margeSaisie < 15 ? 'saisie ' + mm(c.margeSaisie) + ', portée au minimum 15 min' : '')}
+          ${row('Réserve réglementaire', '30 min de jour · 45 min de nuit', c.resv, c.resv >= 45 ? 'règle du club : 45 min (plus strict que les 30 min légales de jour)' : c.resv >= 30 ? 'minimum légal de jour' : 'inférieure au minimum légal')}
+          ${row('Marge', 'Météo, attente · minimum 15 min', c.marge, 'champ « Marge » du bilan')}
         </div>
         <div class="ac-side">
           <div class="ac-tot"><small>Total</small><b>${mm(c.tot)}</b></div>
@@ -65,6 +66,7 @@
           <div class="ac-chk ${okNeed ? 'ok' : 'ko'}">${okNeed ? '✓ ' + L1(c.fuelL) + ' embarqués' : '✗ ' + L1(c.fuelL) + ' embarqués, manque ' + L1(c.need - c.fuelL)}</div>
         </div>
       </div>
+      ${Number.isFinite(c.appNeed) ? `<div class="ac-same ${Math.abs(c.appNeed - c.need) < 0.15 ? 'ok' : 'ko'}">${Math.abs(c.appNeed - c.need) < 0.15 ? '✓ Même total que le tableau du bilan carburant' : 'Écart avec le tableau : ' + L1(c.need - c.appNeed)}</div>` : ''}
       <div class="ac-club ${ok45 ? 'ok' : 'ko'}">${c.nav
         ? (ok45 ? '✓' : '✗') + ` À l'atterrissage à destination : ${L1(Math.max(0, c.ldL))}, soit ${mm(Math.max(0, c.ldMin))} de vol (club : 45 min minimum)`
         : 'Trace une route pour vérifier les 45 min à l’atterrissage (règle club)'}</div>
@@ -98,7 +100,8 @@
 .accm .ac-res.ok { border-color: var(--go); } .accm .ac-res.ko { border-color: var(--nogo); }
 .accm .ac-chk { font-size: 12px; font-weight: 700; text-align: center; margin-top: 6px; }
 .accm .ok.ac-chk, .accm .ac-club.ok { color: var(--go); } .accm .ko.ac-chk, .accm .ac-club.ko { color: var(--nogo); }
-.accm .ac-club { margin-top: 12px; font-weight: 700; font-size: 13px; text-align: center; }
+.accm .ac-same { margin-top: 12px; font-size: 12px; font-weight: 700; text-align: center; } .accm .ac-same.ok { color: var(--go); } .accm .ac-same.ko { color: var(--warn); }
+.accm .ac-club { margin-top: 6px; font-weight: 700; font-size: 13px; text-align: center; }
 .accm .ac-note { margin: 8px 0 0; font-size: 11.5px; color: var(--muted); text-align: center; }
 @media (max-width: 640px) {
   .accm .ac-body { grid-template-columns: 1fr; gap: 12px; }
@@ -106,6 +109,20 @@
   .accm .ac-side::before { display: none; }
   .accm .ac-row { grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr); }
 }`;
+
+  // Marge minimum 15 min (fiche ACCM) appliquée au champ « Marge » du bilan : un seul calcul partout
+  function margeMin() {
+    const A = window.KFAPP, inp = document.getElementById('f-extra'); if (!A || !inp) return;
+    inp.placeholder = '15'; inp.min = '15';
+    if (!inp.dataset.accm) { inp.dataset.accm = '1'; inp.addEventListener('change', () => margeFix(true)); }
+    margeFix(false);
+  }
+  function margeFix(tell) {
+    const A = window.KFAPP, inp = document.getElementById('f-extra'); if (!A || !inp) return;
+    if (num(A.S.fuel.extra, 0) >= 15) return;
+    inp.value = '15'; inp.dispatchEvent(new Event('input', { bubbles: true }));
+    if (tell) try { A.toast('Marge portée à 15 min, le minimum de la fiche ACCM'); } catch (e) { /* */ }
+  }
 
   function init() {
     const s = document.createElement('style'); s.textContent = CSS; document.head.appendChild(s);
@@ -115,7 +132,8 @@
       if (g && window.KFAPP && typeof KF !== 'undefined') {
         clearInterval(t);
         new MutationObserver(render).observe(g, { childList: true });
-        render();
+        margeMin(); render();
+        window.addEventListener('hashchange', () => setTimeout(margeMin, 50));
       } else if (++n > 80) clearInterval(t);
     }, 250);
   }
